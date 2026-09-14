@@ -1,0 +1,40 @@
+{
+  "name": "harness-forge",
+  "version": "0.1.0",
+  "description": "Componentized toolkit for assembling custom agent harnesses on demand — loops, tools, environments, hooks, context strategies, autonomy controls, orchestration topologies, evals, and Claude Code overlays.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "bin": {
+    "hforge": "./src/cli/main.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec 'test/**/*.test.ts'",
+    "typecheck": "tsc --noEmit",
+    "hforge": "node src/cli/main.ts"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/sdk": "*",
+    "openai": "*"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^0.125.0",
+    "@types/node": "^26.5.1",
+    "openai": "^7.15.0",
+    "typescript": "^7.0.2"
+  }
+}

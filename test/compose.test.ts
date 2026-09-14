@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { BLUEPRINTS, getBlueprint } from '../src/compose/blueprints.ts';
+import { buildHarness } from '../src/compose/build.ts';
+import { listComponents } from '../src/compose/registry.ts';
+import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';
+import { profileFor } from '../src/compose/profiles.ts';
+import { mergeSpec, validateSpec } from '../src/compose/spec.ts';
+import { ScriptedProvider } from '../src/providers/scripted.ts';
+import { MemoryEnvironment } from '../src/env/memory.ts';
+
+const ok = { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 };
+
+test('every blueprint validates and builds with a scripted provider', async () => {
+  for (const b of BLUEPRINTS) {
+    const spec = b.build({ verify: ['npm test'], outputFile: 'OUT.md' });
+    assert.deepEqual(validateSpec(spec), [], b.name);
+    const env = new MemoryEnvironment().onExec(() => ok);
+    const h = await buildHarness({ ...spec, telemetry: { console: false } }, { provider: new ScriptedProvider([{ text: 'done' }]), env, task: 'do it' });
+    assert.ok(h.config.tools!.length >= 0);
+    assert.match(h.describe(), new RegExp(`Harness: ${b.name}`));
+  }
+});
+
+test('autonomous-coding harness runs to verified completion via goal tool', async () => {
+  const env = new MemoryEnvironment().onExec((cmd) => (cmd.startsWith('npm test') ? ok : cmd.startsWith('git') ? { exitCode: 128, stdout: '', stderr: 'not a repo', durationMs: 1 } : undefined));
+  const spec = getBlueprint('autonomous-coding').build({ verify: ['npm test'] });
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'write', input: { path: 'src/f.ts', content: 'export const f = () => 1;\n' } }] },
+    { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'implemented f', evidence: ['npm test'] } }] },
+    { text: 'Implemented f; tests pass.' },
+  ]);
+  const h = await buildHarness({ ...spec, telemetry: {} }, { provider, env, task: 'implement f' });
+  assert.ok(h.components.includes('autonomy/goal'));
+  assert.ok(h.config.tools!.some((t) => t.name === 'update_goal') || h.config.plugins!.some((p) => p.tools?.some((t) => t.name === 'update_goal')));
+  const r = await h.run('implement f');
+  assert.equal(r.status, 'completed', r.reason ?? '');
+  const sys = JSON.stringify(provider.requests[0].system);
+  assert.match(sys, /running autonomously/);
+  assert.match(sys, /<objective>/);
+});
+
+test('model profiles select edit format per family', () => {
+  assert.equal(profileFor('gpt-5.3-codex').editFormat, 'apply_patch');
+  assert.equal(profileFor('claude-opus-5').id, 'claude-frontier');
+  assert.equal(profileFor('claude-haiku-4-5').id, 'claude');
+  assert.equal(profileFor('qwen3-coder').thinkTool, true);
+});
+
+test('recommendHarness maps task shapes to blueprints', () => {
+  assert.equal(recommendHarness('Fix the crash when parsing empty CSV files', { verifyCommands: ['npm test'] }).blueprint, 'bugfix-repro');
+  assert.equal(recommendHarness('Investigate why the checkout service had an outage last night').blueprint, 'ops-investigation');
+  assert.equal(recommendHarness('Write a README and architecture guide for this repo').blueprint, 'doc-writer');
+  assert.equal(recommendHarness('Burn down the backlog in PLAN.md', { planFile: 'PLAN.md' }).blueprint, 'overnight-backlog');
+  assert.equal(recommendHarness('Speed up the test suite', { metricCommand: './bench.sh' }).blueprint, 'metric-optimizer');
+  assert.equal(recommendHarness('Review the last commit for bugs').blueprint, 'code-review');
+  const rec = recommendHarness('Add OAuth login', { humanAvailable: false });
+  assert.equal(rec.blueprint, 'autonomous-coding');
+  assert.ok(rec.warnings.some((w) => /No verification commands/.test(w)));
+  const spec = specFromRecommendation(recommendHarness('Add OAuth login', { verifyCommands: ['npm test'], highRisk: true }));
+  assert.equal(spec.permissions?.approver, 'model');
+  assert.equal(spec.environment.network, 'none');
+});
+
+test('mergeSpec merges components by name and registry has documented components', () => {
+  const base = getBlueprint('minimal').build();
+  const merged = mergeSpec(base, { components: [{ use: 'autonomy/budget', with: { maxTurns: 3 } }, { use: 'providers/resilience', with: { maxAttempts: 2 } }] });
+  assert.equal(merged.components.filter((c) => c.use === 'providers/resilience').length, 1);
+  assert.equal(merged.components.find((c) => c.use === 'providers/resilience')!.with!.maxAttempts, 2);
+  for (const c of listComponents()) {
+    assert.ok(c.summary.length > 20 && c.whenToUse.length > 10, c.name);
+  }
+});

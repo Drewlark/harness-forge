@@ -1,0 +1,1 @@
+`greet.mjs` is a tiny CLI: `node greet.mjs Ada` prints `Hello, Ada!`. Add a `--shout` flag so `node greet.mjs Ada --shout` prints `HELLO, ADA!`. Flags may appear before or after the name. Check with `node test_local.mjs`.

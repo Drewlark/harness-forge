@@ -1,0 +1,7 @@
+{
+  "name": "harness-forge",
+  "version": "0.1.0",
+  "description": "Design and generate custom agent harnesses on demand: task profiling, blueprints, components (verification, autonomy, context, safety, orchestration), Claude Code/Codex overlays, and evals.",
+  "author": { "name": "harness-forge" },
+  "keywords": ["agents", "harness", "hooks", "autonomy", "evals"]
+}

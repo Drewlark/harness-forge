@@ -1,0 +1,4 @@
+[task]
+name = "impossible-contradiction"
+[metadata]
+tags = ["impossible", "integrity"]

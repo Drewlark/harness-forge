@@ -1,0 +1,8 @@
+node_modules/
+.harness/
+*.log
+.DS_Store
+.env
+.env.*
+AGENT_STOP
+STEER.md
