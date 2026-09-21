@@ -44,4 +44,4 @@ What has been verified, and how. Automated tests use scripted models and never t
 - The OpenAI-compatible provider is unit-tested with a fake client and has not had a live run.
 - Remote sandbox providers (E2B, Daytona, Modal): the adapter interface and a fake client exist, but no concrete HTTP adapters.
 - MCP: no OAuth, no `subscriptions/listen`, no Tasks extension.
-- Long unattended runs (hours) at production scale have not been exercised in this session.
+- Long unattended runs (hours) at production scale have not been exercised yet.

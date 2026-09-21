@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+- MIT license file, contributing guide, editor config and GitHub Actions CI (typecheck, tests, generated-docs check).
+
+## [0.1.0] - 2026-09-14
+
+### Added
+- Core session loop with epochs, tiered hooks, transcript validation and durable `defer`.
+- Providers: Anthropic, OpenAI-compatible, scripted; retry, fallback, router and recorder middleware.
+- Tools: file read/write/edit, apply_patch, bash with background jobs, glob/grep, todo.
+- Autonomy components: verifiers, stop gate, goal tracker, stuck detector, loop judge, budgets, nudges, integrity guards, human proxies, git checkpoints, journal and resume, outer loop, notifications.
+- Context strategies: mask, summarize, handoff, escalating, sliding window, native.
+- Environments: memory, local, seatbelt, bwrap, docker, worktree, remote adapter, conformance suite.
+- Guardrails: permission rules, shell analysis, dangerous command detection, secret scanning, rule of two, quarantine, MCP pinning, action monitor.
+- Orchestration: subagents, topologies, topology selector, task board.
+- Integrations: MCP client, skills, instruction files, memory, web fetch.
+- Telemetry: console, metrics, OpenTelemetry export, run reports, trajectories.
+- Evals: suites, graders, runner, pass@k statistics, comparisons, ablations, optimizer.
+- Claude Code and Codex overlays and engines, `hforge` CLI, blueprints and recommender.
+- Claude Code plugin with the `harness-forge` skill, `/forge` command and `harness-architect` subagent.
+- Eight research reports under `research/`.

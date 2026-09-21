@@ -4,6 +4,26 @@
   "description": "Componentized toolkit for assembling custom agent harnesses on demand — loops, tools, environments, hooks, context strategies, autonomy controls, orchestration topologies, evals, and Claude Code overlays.",
   "type": "module",
   "license": "MIT",
+  "author": "Drewlark",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Drewlark/harness-forge.git"
+  },
+  "homepage": "https://github.com/Drewlark/harness-forge#readme",
+  "bugs": {
+    "url": "https://github.com/Drewlark/harness-forge/issues"
+  },
+  "keywords": [
+    "agents",
+    "agent-harness",
+    "hooks",
+    "autonomy",
+    "evals",
+    "claude-code",
+    "codex",
+    "sandbox",
+    "orchestration"
+  ],
   "engines": {
     "node": ">=23.6"
   },
@@ -14,10 +34,19 @@
     ".": "./src/index.ts",
     "./*": "./src/*"
   },
+  "files": [
+    "src",
+    "plugin",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "test": "node --test --test-reporter=spec 'test/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
-    "hforge": "node src/cli/main.ts"
+    "hforge": "node src/cli/main.ts",
+    "gen-docs": "node scripts/gen-docs.ts"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "*",

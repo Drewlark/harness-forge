@@ -1,5 +1,9 @@
 # harness-forge
 
+[![CI](https://github.com/Drewlark/harness-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Drewlark/harness-forge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node ≥23.6](https://img.shields.io/badge/node-%E2%89%A523.6-brightgreen.svg)](package.json)
+
 **Build the agent harness a task needs, on demand, from small components you can measure and remove.**
 
 The model's harness matters about as much as the model:
@@ -45,7 +49,7 @@ No API key? These examples use a scripted model:
 - `node examples/01-scripted-session.ts`: core loop and stop gate
 - `node examples/02-custom-component.ts`: writing a component
 - `node examples/04-orchestrator-workers.ts`: fan-out
-- `node examples/05-ablation.ts`: measuring whether components earn their keep
+- `node examples/05-ablation.ts`: measuring whether each component improves results enough to justify its cost
 
 ### Let a model design the harness
 ```bash
@@ -59,7 +63,7 @@ The designer starts from the heuristic recommendation, then refines the spec aga
 ```bash
 hforge eval examples/eval-suite --spec minimal --spec autonomous-coding --verify "node test_local.mjs" --trials 3
 ```
-The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results from this session are in [`docs/VALIDATION.md`](docs/VALIDATION.md).
+The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results are recorded in [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ### Overnight backlog
 ```bash
@@ -170,8 +174,11 @@ examples/         runnable examples
 
 ## Development
 ```bash
-node --test 'test/**/*.test.ts'   # all tests (scripted models, no network or API keys)
-npx tsc --noEmit                   # typecheck
-node scripts/gen-docs.ts           # regenerate component/blueprint/snippet catalogs
+npm test                 # all tests (scripted models, no network or API keys)
+npm run typecheck        # tsc --noEmit
+npm run gen-docs         # regenerate component/blueprint/snippet catalogs
 ```
-Conventions for new components: [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md).
+CI runs these on every push and pull request and fails if the generated catalogs are stale. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the workflow and [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) for the rules new components follow. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md).
+
+## License
+[MIT](LICENSE).

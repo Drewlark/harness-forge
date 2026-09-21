@@ -6,3 +6,6 @@ node_modules/
 .env.*
 AGENT_STOP
 STEER.md
+dist/
+coverage/
+*.tsbuildinfo
