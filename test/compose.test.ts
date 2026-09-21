@@ -54,6 +54,24 @@ test('recommendHarness maps task shapes to blueprints', () => {
   assert.equal(recommendHarness('Burn down the backlog in PLAN.md', { planFile: 'PLAN.md' }).blueprint, 'overnight-backlog');
   assert.equal(recommendHarness('Speed up the test suite', { metricCommand: './bench.sh' }).blueprint, 'metric-optimizer');
   assert.equal(recommendHarness('Review the last commit for bugs').blueprint, 'code-review');
+  assert.equal(recommendHarness('Research how competitors price their API and write a report').blueprint, 'research-report');
+  assert.equal(recommendHarness('Investigate the codebase and explain how auth works').blueprint, 'research-report');
+  assert.equal(recommendHarness('Add a section on deployment to the README').blueprint, 'doc-writer');
+});
+
+test('recommendHarness keeps coding blueprints when a task mixes research verbs with code changes', () => {
+  // Research verbs inside coding tasks must not switch the harness to a read-only report.
+  assert.equal(recommendHarness('Analyze why the login form crashes on empty input and fix it', { verifyCommands: ['npm test'] }).blueprint, 'bugfix-repro');
+  assert.equal(recommendHarness('Find out why tests are flaky and make them pass').blueprint, 'bugfix-repro');
+  assert.equal(recommendHarness('Add a CSV export command and a summary report to the CLI').blueprint, 'autonomous-coding');
+  assert.equal(recommendHarness('Implement rate limiting in the API client; explain the trade-offs in a comment').blueprint, 'autonomous-coding');
+  assert.equal(recommendHarness('Understand the parser module and refactor it to remove duplication').blueprint, 'autonomous-coding');
+  assert.equal(recommendHarness('Compare the two sort implementations and replace the slower one').blueprint, 'autonomous-coding');
+  assert.equal(recommendHarness('Implement the feature and document it in the README').blueprint, 'autonomous-coding');
+  // An explicit readOnly hint still wins, with a warning that the task wanted changes.
+  const ro = recommendHarness('Analyze the crash and fix it', { readOnly: true });
+  assert.equal(ro.blueprint, 'research-report');
+  assert.ok(ro.warnings.some((w) => /readOnly/.test(w)));
   const rec = recommendHarness('Add OAuth login', { humanAvailable: false });
   assert.equal(rec.blueprint, 'autonomous-coding');
   assert.ok(rec.warnings.some((w) => /No verification commands/.test(w)));

@@ -120,6 +120,31 @@ mkdir -p .claude/skills && ln -s /path/to/harness-forge/plugin/skills/harness-fo
 ```
 Then ask: *"Design a harness to migrate our API handlers to the new router overnight"*, or run `/forge <task>`.
 
+## Blueprints
+
+A blueprint is a starting spec for one kind of task. They fall into two groups, and the group decides what the harness is allowed to do.
+
+**Harnesses that change code.** The agent edits files and the harness proves the change with commands, tests, and diff integrity checks.
+
+| Blueprint | Shape | Typical task |
+|---|---|---|
+| `minimal` | bare loop | small tasks; A/B baseline |
+| `autonomous-coding` | single writer, harness-verified goal | features and fixes that fit one session |
+| `bugfix-repro` | reproduce, fix, prove | bugs, regressions |
+| `overnight-backlog` | outer loop of fresh episodes over PLAN.md | backlogs, migrations, greenfield builds |
+| `metric-optimizer` | keep/discard experiment loop | performance tuning, eval hill-climbing |
+
+**Harnesses that only read and report.** The agent has no write access beyond its deliverable, and a fresh-context judge grades the result against a rubric.
+
+| Blueprint | Shape | Typical task |
+|---|---|---|
+| `research-report` | read-only search plus a report file | investigations, synthesis |
+| `doc-writer` | generator and evaluator | docs and specs with a quality bar |
+| `ops-investigation` | read-only plan mode | incidents, audits |
+| `code-review` | fresh-context skeptic | reviewing agent changes |
+
+`hforge recommend` maps a task description to a blueprint. When a task mixes research verbs with a request for code changes ("analyze the crash and fix it", "understand the parser and refactor it"), the code-changing blueprint wins, because a read-only harness cannot complete the task. The `--read-only` hint overrides this and the recommendation warns when it does. The recommendation is a first guess to check with `hforge describe`, not a verdict.
+
 ## Concepts
 
 | Concept | What it is |

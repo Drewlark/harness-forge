@@ -57,6 +57,8 @@ Run `hforge recommend "<task>" [--verify "<cmd>"]... [--plan PLAN.md] [--metric 
 | `ops-investigation` | read-only plan mode | incidents, audits |
 | `code-review` | fresh-context skeptic | reviewing (agent) changes |
 
+The first four (plus `metric-optimizer`) change code; the last four are read-only apart from their report. The recommender prefers a code-changing blueprint whenever the task asks for changes, even if it also says "analyze", "understand", "explain" or "compare"; `--read-only` overrides that and the output warns when it does. If the recommendation is read-only but the user expects edits, that is a misclassification: switch blueprints.
+
 For a model-refined design, `hforge design "<task>" --context "<repo facts: languages, test commands, layout>" [hints] --out harness.json` runs the recommender, then has a model refine the spec against the live component catalog. The result is validated: known components, real verifiers, limits set. You can also do this refinement yourself with the catalog.
 
 Then adjust components (`hforge components`, `references/components.md`) for the profile: see the failure-mode → component table in `references/autonomy-playbook.md`, context thresholds in `references/context-playbook.md`, sandbox/permission/injection choices in `references/safety-playbook.md`, topology choice in `references/orchestration.md`.

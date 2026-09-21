@@ -6,6 +6,12 @@
  * "the selector's output is a hypothesis to test, not a verdict"). The
  * harness-forge skill uses this as a first pass and then refines with the
  * component catalog; `hforge recommend` prints it.
+ *
+ * Precedence: metric-optimizer > overnight-backlog > code-review > ops-investigation >
+ * doc-writer > research-report > bugfix-repro > autonomous-coding. The two read-only
+ * blueprints (doc-writer, research-report) are skipped when the task asks for code
+ * changes, unless `hints.readOnly` is set: a harness that cannot write cannot finish
+ * a task that needs edits.
  */
 import type { BlueprintParams } from './blueprints.ts';
 import { getBlueprint } from './blueprints.ts';
@@ -57,6 +63,18 @@ export function recommendHarness(task: string, hints: TaskHints = {}, params: Bl
   const reviewLike = has(task, 'review', 'audit') && !has(task, 'implement', 'fix');
   const researchLike = has(task, 'research', 'investigate', 'analy[sz]e', 'explain', 'understand', 'survey', 'compare', 'report', 'summari[sz]e', 'find out');
   const docLike = has(task, 'document', 'docs', 'readme', 'write-up', 'proposal', 'design doc', 'blog', 'guide', 'tutorial');
+  // Explicit code-change intent. Research verbs ("analyze", "understand", "explain", "compare", "report")
+  // routinely appear inside coding tasks ("analyze the crash and fix it"); when the task also asks for a
+  // change, the read-only research/doc blueprints must not win over the coding ones.
+  const codeLike = has(
+    task,
+    'implement', 'fix', 'refactor', 'migrat', 'rewrite', 'patch', 'debug', 'integrate', 'wire up', 'replace', 'rename', 'remove', 'delete', 'convert', 'upgrade',
+    'make .* (pass|green|work)', 'get .* passing',
+    'add (a |an |the |new |some )?(\\S+ ){0,3}(feature|endpoint|command|subcommand|flag|option|test|route|handler|method|function|class|module|migration|column|field|hook|tool|support)',
+    'build (a |an |the |out )?(\\S+ ){0,3}(feature|service|api|cli|app|tool|module|library|package)',
+    'create (a |an |the |new )?(\\S+ ){0,3}(feature|service|api|cli|app|tool|module|library|package|function|class|component)',
+  );
+  const wantsChanges = codeLike && !hints.readOnly;
   const opsLike = has(task, 'incident', 'outage', 'logs', 'triage', 'production', 'prod ', 'root cause');
   const optimizeLike = !!hints.metricCommand || has(task, 'optimi[sz]e', 'speed up', 'improve (the )?(score|metric|accuracy|latency|performance)', 'benchmark');
   // "Overnight" or "all handlers" describe duration/scope, not decomposability — only explicit backlogs/plans do.
@@ -76,17 +94,19 @@ export function recommendHarness(task: string, hints: TaskHints = {}, params: Bl
   } else if (opsLike || (hints.readOnly && !researchLike)) {
     blueprint = 'ops-investigation';
     rationale.push('Investigation without changes: read-only tools and plan-mode permissions remove the state-changing capability entirely.');
-  } else if (docLike || hints.subjective) {
+  } else if ((docLike && !wantsChanges) || hints.subjective) {
     blueprint = 'doc-writer';
     rationale.push('Quality is subjective, so completion is gated by an independent rubric judge (generator–evaluator).');
-  } else if (researchLike || hints.readOnly) {
+  } else if ((researchLike && !wantsChanges) || hints.readOnly) {
     blueprint = 'research-report';
     rationale.push('Read-heavy synthesis task with a written deliverable; a fresh-context judge checks the report against a rubric.');
+    if (codeLike && hints.readOnly) warnings.push('The task asks for code changes but readOnly is set; the harness will only produce a report.');
   } else if (bugLike) {
     blueprint = 'bugfix-repro';
     rationale.push('Bug fix: reproduce first, fix root cause, prove the reproduction passes; existing tests are protected.');
   } else {
     rationale.push('Default for implementation work: a single writer with harness-verified completion (multi-agent hurts coupled sequential work).');
+    if (researchLike || docLike) rationale.push('The task also asks for analysis or explanation, but it requires code changes, so the coding blueprint applies; the explanation is part of the deliverable, not a separate report.');
   }
 
   const p: BlueprintParams = { ...params };
