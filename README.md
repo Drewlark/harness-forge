@@ -1,7 +1,6 @@
 # harness-forge
 
 [![CI](https://github.com/Drewlark/harness-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Drewlark/harness-forge/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Node ≥23.6](https://img.shields.io/badge/node-%E2%89%A523.6-brightgreen.svg)](package.json)
 
 **Build the agent harness a task needs, on demand, from small components you can measure and remove.**
@@ -206,4 +205,4 @@ npm run gen-docs         # regenerate component/blueprint/snippet catalogs
 CI runs these on every push and pull request and fails if the generated catalogs are stale. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the workflow and [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) for the rules new components follow. Changes are tracked in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
-[MIT](LICENSE).
+All rights reserved. This code is not licensed for redistribution or reuse.

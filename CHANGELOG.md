@@ -9,7 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
-- MIT license file, contributing guide, editor config and GitHub Actions CI (typecheck, tests, generated-docs check).
+- Contributing guide, editor config and GitHub Actions CI (typecheck, tests, generated-docs check).
 
 ## [0.1.0] - 2026-09-14
 
