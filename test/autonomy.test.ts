@@ -44,6 +44,30 @@ test('stopGate refuses to stop until verifier passes, then caps at maxBlocks', a
   assert.equal(p2.callCount, 3);
 });
 
+test('stopGate passes the session abort signal to verifiers (long commands are cancelled)', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const ac = new AbortController();
+    const slow = commandVerifier({ command: 'sleep 30', name: 'slow-suite' });
+    const started = Date.now();
+    const r = await runAgent(
+      {
+        provider: new ScriptedProvider([{ text: 'done' }]),
+        model: 't',
+        env: new LocalEnvironment({ cwd: dir }),
+        signal: ac.signal,
+        plugins: [stopGate({ verifiers: [slow] })],
+        hooks: [{ event: 'stop', priority: 100, handler: () => void setTimeout(() => ac.abort('user cancelled'), 200) }],
+      },
+      'go',
+    );
+    assert.equal(r.status, 'aborted');
+    assert.ok(Date.now() - started < 10_000, `verifier was not cancelled (${Date.now() - started}ms)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('commandVerifier + testScoreFromOutput', async () => {
   const env = new MemoryEnvironment().onExec((cmd) => (cmd === 'npm test' ? { exitCode: 1, stdout: '3 passed, 1 failed', stderr: '', durationMs: 1 } : undefined));
   const v = commandVerifier({ command: 'npm test', score: (r) => testScoreFromOutput(r.stdout) });

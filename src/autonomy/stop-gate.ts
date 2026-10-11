@@ -46,7 +46,7 @@ export function stopGate(opts: StopGateOptions): HarnessPlugin {
         priority: 500,
         handler: async ({ payload, session }) => {
           if ((opts.respectBudgetWrapUp ?? true) && session.state.get('budget.wrapUp')) return;
-          const results = await runVerifiers(opts.verifiers, { env: session.config.env, session, finalText: payload.finalText, signal: undefined }, opts.mode ?? 'fail-fast');
+          const results = await runVerifiers(opts.verifiers, { env: session.config.env, session, finalText: payload.finalText, signal: session.signal }, opts.mode ?? 'fail-fast');
           session.state.set(GATE_STATE, results);
           const failed = results.filter((r) => !r.pass);
           session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'stop-gate', data: { results, blocks } });
