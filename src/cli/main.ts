@@ -348,6 +348,10 @@ async function main(argv: string[]) {
       }
       const report = await compareHarnesses({ suite, variants, trials: v.trials ? Number(v.trials) : 3, envFactory: undefined } as any);
       print(renderComparisonMarkdown(report), false);
+      if (report.rows.every((r) => r.infraErrorRate === 1)) {
+        const reason = Object.values(report.variants).flatMap((r) => r.trials).find((t) => t.infraError)?.reason;
+        throw new Error(`every trial failed before the agent could act${reason ? `: ${reason}` : ''}`);
+      }
       return;
     }
     default:

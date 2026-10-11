@@ -256,6 +256,7 @@ test('runEval: infra errors, timeouts, budgets and harness failures are recorded
     { id: 'slow', prompt: 'x', graders: [], timeoutMs: 50 },
     { id: 'budget', prompt: 'x', graders: [statusGrader()] },
     { id: 'harness-bug', prompt: 'x', graders: [] },
+    { id: 'no-credentials', prompt: 'x', graders: [] },
   ];
   const slowProvider = () =>
     new ScriptedProvider([
@@ -275,6 +276,7 @@ test('runEval: infra errors, timeouts, budgets and harness failures are recorded
     budgetPerTrial: { maxTurns: 3 },
     harness: (task, env) => {
       if (task.id === 'harness-bug') throw new Error('bad config');
+      if (task.id === 'no-credentials') return { provider: new ScriptedProvider([() => Promise.reject(new Error('No Anthropic API credentials found'))]), model: 'm', env, tools: fsTools() };
       return { provider: task.id === 'slow' ? slowProvider() : loop(), model: 'm', env, tools: fsTools() };
     },
   });
@@ -288,8 +290,10 @@ test('runEval: infra errors, timeouts, budgets and harness failures are recorded
   assert.equal(by.budget.pass, false);
   assert.equal(by['harness-bug'].status, 'error');
   assert.equal(by['harness-bug'].infraError, false);
-  assert.equal(res.summary.infraErrors, 1);
-  assert.equal(res.summary.tasks, 3, 'infra-only task excluded from success stats');
+  assert.equal(by['no-credentials'].infraError, true, 'a run that never got a model response is an infra error, not an agent failure');
+  assert.equal(by['no-credentials'].status, 'infra_error');
+  assert.equal(res.summary.infraErrors, 2);
+  assert.equal(res.summary.tasks, 3, 'infra-only tasks excluded from success stats');
 });
 
 test('graders: transcript constraints, cost, weights and non-required graders', async () => {

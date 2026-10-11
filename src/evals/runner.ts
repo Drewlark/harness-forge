@@ -16,8 +16,10 @@
  *    `envFactory`; task.files are written, then task.setup(env) runs. Temp dirs are
  *    removed and environments disposed after grading.
  *  - Failures while creating the environment or running setup are `infraError` trials
- *    (status 'infra_error'), excluded from success denominators by default. Harness
- *    factory / session construction failures count as agent-side 'error'.
+ *    (status 'infra_error'), excluded from success denominators by default. So is a run
+ *    that ends in 'error' before any model call completed (missing credentials, network,
+ *    provider outage): the agent never acted. Harness factory / session construction
+ *    failures count as agent-side 'error'.
  *  - Per-trial wall clock: task.timeoutMs ?? opts.timeoutMs (default 10 min) → aborts
  *    the session (status 'aborted'). `budgetPerTrial` adds a budgetGovernor plugin.
  *  - Events are collected in memory per trial (and to `journalDir/<harness>/<task>.tN.jsonl`
@@ -217,13 +219,14 @@ export async function runTrial(task: EvalTask, trial: number, opts: RunEvalOptio
     const graded = await runGraders(task.graders, { env: agentEnv, finalText: result.finalText, task, trial, result, events }, { timeoutMs: opts.graderTimeoutMs });
     const { pass, score } = combineGrades(graded, result);
     const u = result.usage ?? emptyTotals();
+    const neverReachedModel = result.status === 'error' && (u.modelCalls ?? 0) === 0 && !result.reason?.startsWith('harness failed to start');
     return {
       ...base,
       pass,
       score,
-      status: result.status,
+      status: neverReachedModel ? 'infra_error' : result.status,
       reason: result.reason,
-      infraError: false,
+      infraError: neverReachedModel,
       costUsd: u.costUsd ?? 0,
       durationMs,
       gradingMs: Date.now() - gStart,
