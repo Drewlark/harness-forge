@@ -56,9 +56,12 @@ const CONTEXT: Array<[prefix: string, caps: ModelCapabilities]> = [
   ['claude-sonnet-5-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-haiku-5-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-opus-4-8', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-opus-4', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-opus-4-6', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-opus-4-7', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-opus-4', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-sonnet-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-sonnet-4', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-sonnet-4-6', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-sonnet-4', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-haiku-4-5', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
 ];
 
@@ -113,10 +116,6 @@ function mapStop(r: string | null | undefined): StopReason {
     default:
       return 'other';
   }
-}
-
-function wrapReminder(text: string): string {
-  return text;
 }
 
 export class AnthropicProvider implements ModelProvider {
@@ -234,7 +233,7 @@ export class AnthropicProvider implements ModelProvider {
     if (m.role === 'system') {
       const text = content.map((c) => (c as { text?: string }).text ?? '').join('\n');
       if (native) return [{ role: 'system', content: text }];
-      return [{ role: 'user', content: [{ type: 'text', text: `<system-reminder>\n${wrapReminder(text)}\n</system-reminder>` }] }];
+      return [{ role: 'user', content: [{ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` }] }];
     }
     return [{ role: m.role, content: content as Anthropic.ContentBlockParam[] }];
   }

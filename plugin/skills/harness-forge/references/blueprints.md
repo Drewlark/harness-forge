@@ -108,7 +108,7 @@ Read-only incident / systems investigation: plan-mode permissions (no mutations)
 
 ## `code-review`
 
-Fresh-context skeptical reviewer: reads the diff and code, runs checks, and reports concrete findings — never edits.
+Fresh-context skeptical reviewer: reads the changed files and surrounding code with read-only tools and reports concrete findings — never edits or runs commands.
 
 - **Topology:** independent evaluator
 - **Fits:** reviewing agent-produced changes; PR review; pre-merge verification

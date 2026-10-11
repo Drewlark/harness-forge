@@ -199,6 +199,7 @@ export const BLUEPRINTS: Blueprint[] = [
         blueprint: 'bugfix-repro',
         system: 'You fix bugs rigorously. First reproduce the bug with a minimal failing check (a new test file or a script under repro/). Then fix the root cause, not the symptom. Finally prove the reproduction passes and existing checks still pass. New tests are welcome; do not modify existing tests.',
         components: base.components.map((c) => (c.use === 'autonomy/protected-paths' ? { ...c, with: { patterns: p.protect ?? ['tests/**/*', '**/*.test.*'], reason: 'Existing tests are the spec. Add new test files for the reproduction instead of editing existing ones.' } } : c)),
+        telemetry: telemetry(p, 'bugfix-repro'),
       };
     },
   },
@@ -320,7 +321,7 @@ export const BLUEPRINTS: Blueprint[] = [
   },
   {
     name: 'code-review',
-    summary: 'Fresh-context skeptical reviewer: reads the diff and code, runs checks, and reports concrete findings — never edits.',
+    summary: 'Fresh-context skeptical reviewer: reads the changed files and surrounding code with read-only tools and reports concrete findings — never edits or runs commands.',
     fits: ['reviewing agent-produced changes', 'PR review', 'pre-merge verification'],
     avoid: ['fixing the issues it finds (hand findings back to a writer)'],
     topology: 'independent evaluator',
@@ -332,7 +333,7 @@ export const BLUEPRINTS: Blueprint[] = [
       environment: { kind: p.environment ?? 'auto', cwd: p.cwd, network: 'none' },
       tools: { preset: 'readonly', add: [] },
       prompts: ['evaluator-skepticism'],
-      system: 'Review the changes (start with `git diff` via the verifier output or by reading changed files). Report only real, concrete issues with file:line, why it is wrong, and a failing scenario. Rank by severity. If nothing is wrong, say so plainly.',
+      system: 'Review the changes named in the task (the task should include the diff or the list of changed files; you have read-only file tools and no shell). Read the changed files and the code they touch. Report only real, concrete issues with file:line, why it is wrong, and a failing scenario. Rank by severity. If nothing is wrong, say so plainly.',
       components: [{ use: 'providers/resilience' }, { use: 'autonomy/stuck-detector', with: { ladder: 'strict' } }],
       permissions: { mode: 'plan', approver: 'deny' },
       limits: limits(p, { cost: 5, minutes: 30, turns: 120 }),
