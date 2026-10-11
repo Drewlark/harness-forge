@@ -160,6 +160,20 @@ process.stderr.write('warning: noise\\n');`,
   }
 });
 
+/** True if pid is a live process. A zombie (killed but not yet reaped) counts as dead. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    return true; // no /proc (macOS): kill(0) succeeding is the best signal available
+  }
+}
+
 test('engine abort kills the whole process group; timeout maps to budget_exceeded; missing binary is an error', { skip: process.platform === 'win32' }, async () => {
   const dir = tmp();
   try {
@@ -186,8 +200,9 @@ setInterval(() => {}, 1000);`,
     assert.equal(aborted.sessionId, 'hang');
     assert.ok(Date.now() - started < 10_000);
     const childPid = Number(readFileSync(pidFile, 'utf8'));
-    await new Promise((r) => setTimeout(r, 100));
-    assert.throws(() => process.kill(childPid, 0), 'grandchild process was killed with the group');
+    const deadline = Date.now() + 3000;
+    while (isRunning(childPid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(isRunning(childPid), false, 'grandchild process was killed with the group');
 
     rmSync(pidFile, { force: true });
     const timedOut = await engine.run('x', { cwd: dir, timeoutMs: 300 });
@@ -197,6 +212,34 @@ setInterval(() => {}, 1000);`,
     const missing = await new ClaudeCodeEngine({ bin: path.join(dir, 'does-not-exist') }).run('x', { cwd: dir });
     assert.equal(missing.status, 'error');
     assert.match(missing.reason ?? '', /failed to start claude/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('engine abort still SIGKILLs a grandchild that ignores SIGTERM after the CLI itself exits', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const pidFile = path.join(dir, 'child.pid');
+    const bin = fakeCli(
+      dir,
+      'claude-quits',
+      `import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
+setInterval(() => {}, 1000);`,
+    );
+    const ac = new AbortController();
+    const pending = new ClaudeCodeEngine({ bin, killGraceMs: 200 }).run('x', { cwd: dir, signal: ac.signal });
+    while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 100)); // let the grandchild install its SIGTERM handler
+    ac.abort();
+    assert.equal((await pending).status, 'aborted');
+    const childPid = Number(readFileSync(pidFile, 'utf8'));
+    const deadline = Date.now() + 3000;
+    while (isRunning(childPid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(isRunning(childPid), false, 'grandchild was SIGKILLed after the grace period');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

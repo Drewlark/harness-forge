@@ -123,7 +123,8 @@ export function spawnLines(file: string, args: string[], opts: SpawnLinesOptions
       settled = true;
       if (buf.trim()) safeLine(buf);
       if (timeout) clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
+      // An armed killTimer is left to fire: the direct child exiting on SIGTERM does not mean every
+      // process in its group did, and SIGKILL to an empty group is a no-op. The timer is unref'd.
       opts.signal?.removeEventListener('abort', onAbort);
       resolve({ exitCode: code, signal: sig, timedOut, aborted, stderr, durationMs: Date.now() - started, spawnError });
     };
