@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Session } from '../src/core/session.ts';
+import { Session, validateTranscript } from '../src/core/session.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 import { fsTools } from '../src/tools/fs.ts';
 import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext } from '../src/context/strategies.ts';
 import { artifactTracker } from '../src/context/artifacts.ts';
 import { contextProfile, thresholds } from '../src/context/profiles.ts';
-import type { AgentEvent, ModelRequest } from '../src/core/types.ts';
+import type { AgentEvent, Message, ModelRequest } from '../src/core/types.ts';
+import { estimateMessageTokens } from '../src/core/util.ts';
 
 const big = (n: number) => ('x'.repeat(99) + '\n').repeat(Math.ceil(n / 100));
 const lastText = (req: ModelRequest) => JSON.stringify(req.messages[req.messages.length - 1].content);
@@ -154,6 +155,56 @@ test('slidingWindow keeps the task and recent turns without orphan tool results'
   const req = provider.requests.at(-1)!;
   assert.equal(req.messages[0].role, 'user');
   assert.match(JSON.stringify(req.messages[0].content), /original-task/);
+});
+
+test('slidingWindow keeps recent tool turns in a tool-heavy run and the transcript stays valid', async () => {
+  const env = new MemoryEnvironment({ 'f.txt': big(3000) });
+  let t = 0;
+  const provider = new ScriptedProvider([() => (++t < 12 ? { toolCalls: [{ name: 'read', input: { path: 'f.txt' } }] } : { text: 'end' })], { onExhausted: 'repeat-last' });
+  const events: AgentEvent[] = [];
+  const session = new Session({ provider, model: 'x', env, tools: fsTools(), transcriptValidation: 'strict', sinks: [(e) => events.push(e)], context: slidingWindow({ profile: { window: 20_000, preRotTokens: 8000, maskAt: 0.5, compactAt: 1, hardAt: 0.5 }, keepTokens: 3000 }) });
+  const r = await session.run('loop');
+  assert.equal(r.status, 'completed');
+  assert.ok(r.epochs >= 2);
+  // The first request of every later epoch carries the seed plus recent tool turns, not the seed alone.
+  const firstOfEpoch = new Map<number, ModelRequest>();
+  let epoch = 0;
+  let i = 0;
+  for (const e of events) {
+    if (e.type === 'compact') epoch = e.epoch;
+    if (e.type === 'model.response') {
+      if (!firstOfEpoch.has(epoch)) firstOfEpoch.set(epoch, provider.requests[i]);
+      i++;
+    }
+  }
+  assert.ok(firstOfEpoch.size >= 2);
+  for (const [ep, req] of firstOfEpoch) {
+    if (ep === 0) continue;
+    assert.equal(req.messages[0].role, 'user');
+    assert.match(JSON.stringify(req.messages[0].content), /original-task[\s\S]*most recent turns follow/);
+    assert.ok(req.messages.some((m) => m.content.some((p) => p.type === 'tool_call')), `epoch ${ep} kept no tool turns`);
+    assert.deepEqual(validateTranscript(req.messages), []);
+  }
+});
+
+test('slidingWindow tail never starts with orphan tool results', async () => {
+  const session = new Session({ provider: new ScriptedProvider([]), model: 'x', env: new MemoryEnvironment() });
+  const call = (id: string): Message => ({ role: 'assistant', content: [{ type: 'tool_call', id, name: 'read', input: { path: 'f.txt' } }] });
+  const res = (id: string, n: number): Message => ({ role: 'user', content: [{ type: 'tool_result', callId: id, content: big(n) }], meta: { kind: 'tool_results' } });
+  const messages: Message[] = [{ role: 'user', content: [{ type: 'text', text: 'the task' }], meta: { kind: 'prompt' } }, call('c1'), res('c1', 4000), call('c2'), res('c2', 4000)];
+  const run = async (keepTokens: number) => {
+    const t = await slidingWindow({ keepTokens }).maybeTransition({ epoch: 0, messages, estimatedTokens: 0, contextWindow: 200_000, force: 'test' }, session);
+    assert.deepEqual(validateTranscript(t!.seed), []);
+    return t!.seed;
+  };
+  const one = estimateMessageTokens([messages[4]]);
+  // Budget fits only the newest results: keep them with their call.
+  let seed = await run(one + 1);
+  assert.deepEqual(seed.slice(1), [messages[3], messages[4]]);
+  // Budget reaches back into an older results message: drop it (its call is gone) and start at the next call.
+  seed = await run(estimateMessageTokens(messages.slice(2)) - 1);
+  assert.deepEqual(seed.slice(1), [messages[3], messages[4]]);
+  assert.match(JSON.stringify(seed[0].content), /the task[\s\S]*most recent turns follow/);
 });
 
 test('anthropicNativeContext builds provider options', () => {

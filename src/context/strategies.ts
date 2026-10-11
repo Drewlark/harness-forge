@@ -352,10 +352,18 @@ export function slidingWindow(opts: { keepTokens?: number; profile?: Partial<Con
         used += tk;
         cut--;
       }
-      // Start at a user message that doesn't answer a dropped tool call.
-      while (cut < msgs.length && !(msgs[cut].role === 'user' && !msgs[cut].content.some((p) => p.type === 'tool_result'))) cut++;
+      // The tail may start at an assistant message (the seed is a user message) or a plain user message,
+      // but not at tool results whose calls were dropped. In tool-heavy runs nearly every user message
+      // carries tool results, so requiring a plain user message used to leave the tail empty.
+      const isResults = (m: Message) => m.role === 'user' && m.content.some((p) => p.type === 'tool_result');
+      const first = cut;
+      while (cut < msgs.length && isResults(msgs[cut])) cut++;
+      // Only the newest results fit: keep them with the call that produced them rather than nothing.
+      if (cut === msgs.length && first < msgs.length && first > 0 && msgs[first - 1].role === 'assistant') cut = first - 1;
       const tail = msgs.slice(cut).map(stripThinking);
-      const seed = await buildSeed(session, state, { heading: `Older context was dropped to fit the window (epoch ${state.epoch + 1}). The most recent turns follow. Re-read files before editing.` });
+      used = estimateMessageTokens(tail);
+      const recent = tail.length ? ' The most recent turns follow.' : '';
+      const seed = await buildSeed(session, state, { heading: `Older context was dropped to fit the window (epoch ${state.epoch + 1}).${recent} Re-read files before editing.` });
       if (tail.length && tail[0].role === 'user') {
         // Merge the seed with the first retained user message so roles still alternate cleanly.
         tail[0] = { ...tail[0], content: [...seed.content, ...tail[0].content] };
