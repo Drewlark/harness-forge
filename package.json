@@ -1,10 +1,9 @@
 {
   "name": "harness-forge",
   "version": "0.1.0",
-  "description": "Componentized toolkit for assembling custom agent harnesses on demand \u2014 loops, tools, environments, hooks, context strategies, autonomy controls, orchestration topologies, evals, and Claude Code overlays.",
+  "description": "Componentized toolkit for assembling custom agent harnesses on demand — loops, tools, environments, hooks, context strategies, autonomy controls, orchestration topologies, evals, and Claude Code overlays.",
   "type": "module",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "Drewlark",
   "repository": {
     "type": "git",
