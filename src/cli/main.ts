@@ -262,7 +262,7 @@ async function main(argv: string[]) {
       const h = await buildHarness(spec, { task: rest.slice(1).join(' ') || undefined });
       if (v['dry-run']) return print(h.describe(), false);
       const r = await h.runLoop!();
-      print(`outer loop ${r.status}: ${r.episodes.length} episodes, $${r.costUsd.toFixed(2)}, ${(r.durationMs / 60000).toFixed(1)} min`, false);
+      print(`outer loop ${r.status}${r.reason ? ` (${r.reason})` : ''}: ${r.episodes.length} episodes, $${r.costUsd.toFixed(2)}, ${(r.durationMs / 60000).toFixed(1)} min`, false);
       for (const e of r.episodes) print(`  #${e.episode} ${e.outcome} ${e.task?.title ?? ''} (${e.result.status})`, false);
       await h.dispose();
       process.exitCode = r.status === 'complete' ? 0 : 2;

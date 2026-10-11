@@ -11,6 +11,11 @@
  * This is "Ralph" with the missing pieces (verification, integrity, stuck
  * handling, budgets, parking, circuit breaker) built in. Every decision is
  * emitted as an event for the journal/report.
+ *
+ * An episode whose session ended 'error' or 'aborted' is never green, even if weak
+ * verifiers pass (the session did not run, so nothing it "did" was verified). Two
+ * consecutive episodes failing with the same session error (e.g. missing credentials,
+ * provider down) open the circuit immediately instead of burning an episode per task.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { Session } from '../core/session.ts';
@@ -145,7 +150,7 @@ export interface OuterLoopOptions {
   maxEpisodes?: number;
   /** Park a task after this many failed attempts. Default 3. */
   parkAfter?: number;
-  /** Stop after this many consecutive failed episodes (circuit breaker). Default 5. */
+  /** Stop after this many consecutive failed episodes (circuit breaker). Default 5. Two consecutive episodes ending with the same session error trip it at once. */
   maxConsecutiveFailures?: number;
   killFile?: string;
   /** Aborts the loop (and the running episode). */
@@ -171,6 +176,8 @@ export type OuterLoopStatus = 'complete' | 'budget_exceeded' | 'max_episodes' | 
 
 export interface OuterLoopResult {
   status: OuterLoopStatus;
+  /** Why the loop ended early, when there is more to say than the status (e.g. a repeated session error). */
+  reason?: string;
   episodes: EpisodeRecord[];
   costUsd: number;
   durationMs: number;
@@ -190,9 +197,10 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
   const emit = (name: string, data: unknown) => {
     for (const s of opts.sinks ?? []) s({ type: 'custom', sessionId: 'outer-loop', agentPath: ['outer-loop'], ts: Date.now(), name, data });
   };
-  const finish = (status: OuterLoopStatus): OuterLoopResult => {
-    emit('outer-loop.end', { status, episodes: episodes.length, costUsd: pool.costUsd });
-    return { status, episodes, costUsd: pool.costUsd, durationMs: Date.now() - started };
+  let lastError: string | undefined;
+  const finish = (status: OuterLoopStatus, reason?: string): OuterLoopResult => {
+    emit('outer-loop.end', { status, reason, episodes: episodes.length, costUsd: pool.costUsd });
+    return { status, ...(reason ? { reason } : {}), episodes, costUsd: pool.costUsd, durationMs: Date.now() - started };
   };
 
   for (let episode = 1; episode <= maxEpisodes; episode++) {
@@ -251,7 +259,9 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
       const verification = verifiers?.length ? await runVerifiers(verifiers, { env: opts.env, finalText: result.finalText, meta: { task, episode } }, 'all') : [];
       const failed = verification.filter((v) => !v.pass);
       const agentClaimedDone = result.status === 'completed';
-      const green = failed.length === 0 && (verifiers?.length ? true : agentClaimedDone);
+      // A session that errored or was aborted did not do verified work, however weak the verifiers.
+      const sessionFailed = result.status === 'error' || result.status === 'aborted';
+      const green = !sessionFailed && failed.length === 0 && (verifiers?.length ? true : agentClaimedDone);
       if (green) {
         const sha = git?.commit ? await gitCommitAll(opts.env, `episode ${episode}: ${task?.title ?? 'objective'} (verified)`) : null;
         if (sha) lastGreen = sha;
@@ -266,7 +276,8 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
         }
       } else {
         consecutiveFailures++;
-        const note = failed.map((f) => `${f.name}: ${f.feedback}`).join('\n\n') || `agent ended with status ${result.status}: ${result.reason ?? ''}`;
+        const statusNote = `agent ended with status ${result.status}: ${result.reason ?? ''}`;
+        const note = [sessionFailed ? statusNote : '', ...failed.map((f) => `${f.name}: ${f.feedback}`)].filter(Boolean).join('\n\n') || statusNote;
         findings.set(key, `Previous attempt did not pass verification:\n${note}`);
         if (git?.commit) await gitCommitAll(opts.env, `episode ${episode}: ${task?.title ?? 'objective'} (wip, unverified)`);
         if (task && task.attempts + 1 >= parkAfter) {
@@ -280,6 +291,10 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
     episodes.push(record);
     emit('episode.end', { episode, outcome: record.outcome, status: result.status, costUsd: result.usage.costUsd });
     await opts.onEpisode?.(record);
+    // The same session-level error twice in a row (bad credentials, provider outage) will not fix itself.
+    const error = result.status === 'error' ? result.reason ?? result.error?.message ?? 'unknown error' : undefined;
+    if (error && error === lastError) return finish('circuit_open', `episodes ${episode - 1} and ${episode} failed with the same session error: ${error}`);
+    lastError = error;
   }
   return finish('max_episodes');
 }

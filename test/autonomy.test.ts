@@ -348,6 +348,43 @@ test('outer loop: a repeated identical "Fix:" task is marked on its own open lin
   assert.doesNotMatch(plan, /- \[ \]/);
 });
 
+test('outer loop: errored sessions are never green; a repeated session error opens the circuit', async () => {
+  const env = new MemoryEnvironment();
+  await env.writeFile('PLAN.md', '- [ ] one\n- [ ] two\n- [ ] three\n');
+  const result = await runOuterLoop({
+    env,
+    tasks: markdownTaskSource('PLAN.md', env),
+    maxEpisodes: 10,
+    taskVerifiers: [customVerifier('weak', async () => true)],
+    session: () => ({ provider: new ScriptedProvider([() => { throw new Error('401 invalid x-api-key'); }]), model: 't', env }),
+    prompt: (ctx) => `Do: ${ctx.task?.title}`,
+  });
+  assert.equal(result.status, 'circuit_open');
+  assert.match(result.reason ?? '', /same session error: 401 invalid x-api-key/);
+  assert.equal(result.episodes.length, 2);
+  assert.ok(result.episodes.every((e) => e.outcome === 'red' && e.result.status === 'error'));
+  assert.doesNotMatch(await env.readFile('PLAN.md'), /\[x\]/);
+
+  // A one-off error is fed back as findings and the next attempt can still go green.
+  await env.writeFile('PLAN.md', '- [ ] one\n');
+  let n = 0;
+  const findings: Array<string | undefined> = [];
+  const r2 = await runOuterLoop({
+    env,
+    tasks: markdownTaskSource('PLAN.md', env),
+    maxEpisodes: 5,
+    taskVerifiers: [customVerifier('weak', async () => true)],
+    session: (ctx) => {
+      findings.push(ctx.findings);
+      return { provider: new ScriptedProvider([() => { if (n++ === 0) throw new Error('transient'); return { text: 'done' }; }]), model: 't', env };
+    },
+    prompt: () => 'go',
+  });
+  assert.equal(r2.status, 'complete');
+  assert.deepEqual(r2.episodes.map((e) => e.outcome), ['red', 'green', 'objective-complete']);
+  assert.match(findings[1] ?? '', /agent ended with status error: transient/);
+});
+
 test('gitCheckpoints commits on session end; diffIntegrityVerifier flags added skips', async () => {
   const dir = tmp();
   try {
