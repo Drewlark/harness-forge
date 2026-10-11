@@ -190,3 +190,17 @@ test('costOf prices by exact id, then longest prefix, with tiered long-prompt pr
   assert.equal(costOf('claude-haiku-5-5', { inputTokens: 200_000, outputTokens: 0 }), 0.1, 'prompts over 100K tokens cost 5x');
   assert.equal(costOf('unknown-model', u), 0);
 });
+
+test('structured output that never validates ends with status error, not completed', async () => {
+  const provider = new ScriptedProvider([{ text: 'still not json' }], { onExhausted: 'repeat-last' });
+  let stopHookRan = false;
+  const r = await runAgent(
+    { provider, model: 't', env: new MemoryEnvironment(), outputSchema: s.object({ answer: s.integer() }), hooks: [{ event: 'stop', handler: () => void (stopHookRan = true) }] },
+    'q',
+  );
+  assert.equal(r.status, 'error');
+  assert.equal(r.output, undefined);
+  assert.match(r.reason ?? '', /outputSchema after 5 corrections/);
+  assert.equal(provider.callCount, 6, 'first answer + 5 corrections');
+  assert.equal(stopHookRan, false);
+});

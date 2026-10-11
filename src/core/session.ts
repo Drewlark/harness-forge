@@ -51,6 +51,8 @@ import {
 } from './util.ts';
 
 const DEFAULT_MAX_RESULT_CHARS = 60_000;
+/** Corrective turns allowed when the final answer fails outputSchema; then the run ends with status 'error'. */
+const MAX_OUTPUT_RETRIES = 5;
 
 interface PendingContext {
   text: string;
@@ -94,6 +96,7 @@ export class Session implements SessionHandle {
   private tokensAtLastRequest = 0;
   private messagesAtLastRequest = 0;
   private stopAttempts = 0;
+  private outputAttempts = 0;
   private continuations = 0;
   private resetRequest: string | null = null;
   private emptyResponses = 0;
@@ -374,13 +377,20 @@ export class Session implements SessionHandle {
         if (this.stopRequest) continue;
 
         // Structured output enforcement.
+        // Exhausting the retries is a failed run, not a completion with output undefined.
         if (cfg.outputSchema) {
           const check = this.checkStructured(finalText);
           if (check.ok) output = check.value;
           else {
-            this.pending.push({ text: check.feedback, kind: 'feedback', source: 'output-schema' });
+            this.outputAttempts++;
             this.stopAttempts++;
-            if (this.stopAttempts <= 5) continue;
+            if (this.outputAttempts <= MAX_OUTPUT_RETRIES) {
+              this.pending.push({ text: check.feedback, kind: 'feedback', source: 'output-schema' });
+              continue;
+            }
+            status = 'error';
+            reason = `final answer did not match outputSchema after ${MAX_OUTPUT_RETRIES} corrections: ${check.feedback}`;
+            break;
           }
         }
 
