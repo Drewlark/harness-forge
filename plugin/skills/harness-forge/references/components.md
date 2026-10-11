@@ -12,7 +12,7 @@ _Generated from the registry (`node scripts/gen-docs.ts`). Use a component in a 
 | `autonomy/loop-judge` | autonomy | low | Periodic cheap-model judge for semantic loops that exact matching misses; advises, then forces a context reset on repeat confirmation. |
 | `autonomy/notify` | autonomy | none | Notifications on completion / needs_human / errors via console, macOS, webhook (Slack-compatible), ntfy, or file. |
 | `autonomy/operator-controls` | autonomy | none | Kill switch file (AGENT_STOP) that blocks all tool calls and stops the run + STEER.md operator steering injected at the next turn. |
-| `autonomy/protected-paths` | autonomy | none | Policy-tier deny of writes (tools + shell heuristics) to tests, graders, CI config, harness files. |
+| `autonomy/protected-paths` | autonomy | none | Policy-tier deny of writes (file tools + parsed shell write targets) to tests, graders, CI config, harness files. |
 | `autonomy/stop-gate` | autonomy | moderate | Refuses to let the agent finish until verifiers pass (tests, builds, file checks, judges); feeds back failures; capped by maxBlocks → status "unverified". |
 | `autonomy/stuck-detector` | autonomy | none | Detects repeated calls, error loops/streaks, edit oscillation, no progress, stop churn; escalates nudge → replan → context reset → (stronger model) → stop. |
 | `context/artifact-tracker` | context | none | Deterministic record of files changed/read and commands run, injected into summaries and handoffs. |
@@ -138,7 +138,7 @@ Kill switch file (AGENT_STOP) that blocks all tool calls and stops the run + STE
 
 ### `autonomy/protected-paths`
 
-Policy-tier deny of writes (tools + shell heuristics) to tests, graders, CI config, harness files.
+Policy-tier deny of writes (file tools + parsed shell write targets) to tests, graders, CI config, harness files.
 
 - **Use when:** Coding tasks with existing tests you want preserved; any run where the agent could tamper with its own checks.
 - **Avoid when:** The task legitimately requires editing those files (scope patterns narrowly).

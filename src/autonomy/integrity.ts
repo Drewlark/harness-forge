@@ -2,28 +2,26 @@
  * Integrity guards — structural defenses against reward hacking and operator
  * controls that don't depend on the agent's cooperation.
  *
- *  protectedPaths   deny writes to tests/graders/harness files from ALL tools (incl. shell heuristics)
+ *  protectedPaths   deny writes to tests/graders/harness files from the file-writing and shell tools (shell parser write targets)
  *  killSwitch       a file whose presence blocks every tool call and stops the run
  *  steerFile        an operator file whose contents are injected at the next boundary, then cleared
  *  testRatchet      verifier: the number of tests may never drop below the baseline
  *  diffIntegrity    verifier: scan the diff for skips/.only/xfail, deleted tests, weakened assertions
  */
+import path from 'node:path/posix';
 import type { Environment, HarnessPlugin } from '../core/types.ts';
+import { toolPaths } from '../guardrails/paths.ts';
+import { DEFAULT_TOOL_ALIASES } from '../guardrails/rules.ts';
+import { gitParts } from '../guardrails/shell-labels.ts';
+import { analyzeShell } from '../guardrails/shell.ts';
 import { globToRegExp } from '../tools/search.ts';
 import type { Verifier } from './verifiers.ts';
 
-const WRITE_TOOLS = new Set(['write', 'edit', 'multi_edit', 'apply_patch', 'notebook_edit']);
-
-/** File paths a write-capable tool call targets (write/edit/multi_edit/notebook_edit/apply_patch). */
-export function pathsFromToolInput(name: string, input: any): string[] {
-  if (!input || typeof input !== 'object') return [];
-  if (name === 'apply_patch' && typeof input.patch === 'string') {
-    return [...input.patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)].map((m) => (m[1] ?? m[2]).trim());
-  }
-  return [input.path, input.file_path, input.notebook_path].filter((x): x is string => typeof x === 'string');
-}
-
-/** Heuristic extraction of write targets from a shell command. Not a security boundary on its own — pair with an OS sandbox. */
+/**
+ * Regex heuristic for shell write targets. analyzeShell (guardrails/shell.ts) falls back to it
+ * for commands it cannot parse; protectedPaths uses the parser's targets (shellWritePaths).
+ * Not a security boundary on its own — pair with an OS sandbox.
+ */
 export function shellWriteTargets(command: string): string[] {
   const targets: string[] = [];
   const add = (p?: string) => p && targets.push(p.replace(/^['"]|['"]$/g, ''));
@@ -39,26 +37,69 @@ export function shellWriteTargets(command: string): string[] {
   return targets;
 }
 
+/**
+ * Absolute paths a shell command may write: the shell parser's write targets (redirections
+ * in every form — `>`, `1>`, `>|`, `&>`, `>>` — tee, sed/perl -i, rm, mv, cp/install/ln
+ * destinations, truncate, dd of=, nested `bash -c`/`$()` commands, …) plus the operands of
+ * `git checkout <tree-ish> <paths>` without `--`. Relative targets resolve against `cwd`
+ * and every directory the command `cd`s into. `$VAR` targets, interpreters and scripts
+ * are invisible to text analysis.
+ */
+export function shellWritePaths(command: string, cwd: string): string[] {
+  const a = analyzeShell(command, { cwd });
+  const targets = [...a.writeTargets];
+  for (const sub of a.subcommands) {
+    if (sub.program !== 'git') continue;
+    const g = gitParts(sub.argv);
+    if (g.sub === 'checkout' && !g.args.includes('--')) targets.push(...g.args.filter((x) => !x.startsWith('-')));
+  }
+  const dirs = [...new Set([cwd, ...a.subcommands.map((s) => s.cwd).filter((d): d is string => !!d)])];
+  return [...new Set(targets.flatMap((t) => (t.startsWith('/') ? [path.normalize(t)] : dirs.map((d) => path.resolve(d, t)))))];
+}
+
+/** Literal directory prefix of a glob (`tests/unit/**` → `tests/unit`); '' when it starts with a wildcard. */
+function literalPrefix(glob: string): string {
+  const segs = glob.replace(/^\.?\//, '').split('/');
+  const i = segs.findIndex((s) => /[*?[{]/.test(s));
+  return segs.slice(0, i < 0 ? segs.length : i).join('/');
+}
+
 export interface ProtectedPathsOptions {
   /** Glob patterns relative to the workspace root, e.g. ["tests/**", "**\/*.test.ts", ".harness/**"]. */
   patterns: string[];
   /** Exceptions (e.g. allow adding new tests but not modifying existing ones is handled by testRatchet). */
   allow?: string[];
   reason?: string;
-  /** Also inspect bash commands. Default true. */
+  /** Also inspect shell commands. Default true. */
   shell?: boolean;
+  /** Tools whose `command` input is a shell command (with optional `cwd`). Default DEFAULT_TOOL_ALIASES.Bash: bash, bash_background. */
+  shellTools?: string[];
+  /** Tools whose path inputs / patch headers are written. Default DEFAULT_TOOL_ALIASES.Edit: write, edit, multi_edit, apply_patch, notebook_edit. */
+  writeTools?: string[];
 }
 
+/**
+ * Deny writes to protected paths: path inputs and apply_patch headers of the file-writing
+ * tools, and shell write targets from the parser (shellWritePaths) for every shell tool.
+ * Writing to, removing or moving a directory that contains a pattern's literal prefix
+ * (`rm -rf tests` for `tests/**`) is denied too. Shell analysis is best effort; pair it
+ * with an OS sandbox when the agent is adversarial.
+ */
 export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
   const res = opts.patterns.map((p) => globToRegExp(p));
+  const prefixes = opts.patterns.map(literalPrefix).filter(Boolean);
   const allow = (opts.allow ?? []).map((p) => globToRegExp(p));
+  const shellTools = new Set(opts.shellTools ?? DEFAULT_TOOL_ALIASES.Bash);
+  const writeTools = new Set(opts.writeTools ?? DEFAULT_TOOL_ALIASES.Edit);
   const isProtected = (env: Environment, p: string) => {
     let rel: string;
     try {
-      rel = env.resolve(p).slice(env.cwd.length + 1);
+      rel = path.relative(env.cwd, env.resolve(p));
     } catch {
       return false;
     }
+    if (rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) return false;
+    if (prefixes.some((x) => rel === '' || x === rel || x.startsWith(rel + '/'))) return true;
     return res.some((r) => r.test(rel)) && !allow.some((r) => r.test(rel));
   };
   return {
@@ -73,9 +114,18 @@ export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
         handler: ({ payload, session }) => {
           const { name, input } = payload.call;
           const env = session.config.env;
+          const i = (input ?? {}) as { command?: unknown; cwd?: unknown };
           let targets: string[] = [];
-          if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input);
-          else if ((opts.shell ?? true) && name === 'bash' && typeof (input as any)?.command === 'string') targets = shellWriteTargets((input as any).command);
+          if (writeTools.has(name)) targets = toolPaths(name, input);
+          else if ((opts.shell ?? true) && shellTools.has(name) && typeof i.command === 'string') {
+            let cwd = env.cwd;
+            try {
+              if (typeof i.cwd === 'string') cwd = env.resolve(i.cwd);
+            } catch {
+              /* the tool itself rejects a cwd outside the workspace */
+            }
+            targets = shellWritePaths(i.command, cwd);
+          }
           const hit = targets.find((t) => isProtected(env, t));
           if (hit) return { decision: 'deny', reason: `${hit} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
         },

@@ -172,7 +172,7 @@ registerComponent({
 registerComponent({
   name: 'autonomy/protected-paths',
   category: 'autonomy',
-  summary: 'Policy-tier deny of writes (tools + shell heuristics) to tests, graders, CI config, harness files.',
+  summary: 'Policy-tier deny of writes (file tools + parsed shell write targets) to tests, graders, CI config, harness files.',
   whenToUse: 'Coding tasks with existing tests you want preserved; any run where the agent could tamper with its own checks.',
   avoidWhen: 'The task legitimately requires editing those files (scope patterns narrowly).',
   evidence: 'ImpossibleBench: read-only tests remove modification-based cheating; METR: prompts alone have negligible effect.',
