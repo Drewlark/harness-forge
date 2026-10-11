@@ -38,19 +38,32 @@ export interface LoadedJournal {
   events: number;
 }
 
+/**
+ * Load one session's transcript from a journal. A journal can hold several root sessions
+ * (`hforge resume` appends the resumed session to the same file and re-emits its input at
+ * epoch 0), so without `sessionId` this loads the LAST root session that recorded messages;
+ * mixing sessions would duplicate tool_call ids or pick a stale epoch.
+ */
 export function loadJournal(file: string, opts: { sessionId?: string; rootOnly?: boolean } = {}): LoadedJournal {
   const out: LoadedJournal = { epochs: new Map(), lastEpoch: 0, events: 0 };
   if (!existsSync(file)) return out;
+  const events: AgentEvent[] = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    let e: AgentEvent;
     try {
-      e = JSON.parse(line);
+      events.push(JSON.parse(line));
     } catch {
       continue; // torn final line after a crash
     }
+  }
+  let sessionId = opts.sessionId;
+  if (!sessionId) {
+    const isRoot = (e: AgentEvent) => (e.agentPath?.length ?? 1) <= 1;
+    sessionId = events.findLast((e) => isRoot(e) && e.type === 'message')?.sessionId ?? events.findLast(isRoot)?.sessionId;
+  }
+  for (const e of events) {
     if (opts.rootOnly !== false && e.agentPath?.length > 1) continue;
-    if (opts.sessionId && e.sessionId !== opts.sessionId) continue;
+    if (sessionId && e.sessionId !== sessionId) continue;
     out.events++;
     out.sessionId = e.sessionId;
     out.agentPath = e.agentPath;

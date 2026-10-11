@@ -216,6 +216,48 @@ test('defer pauses before execution; resume executes the approved pending call',
   }
 });
 
+test('crash → resume → crash → resume loads only the last root session from a shared journal', async () => {
+  const dir = tmp();
+  try {
+    const journal = path.join(dir, 'j.jsonl');
+    const env = new MemoryEnvironment();
+    await env.writeFile('a.txt', 'A');
+    // A sink that "crashes" (stops recording) right after the assistant message issuing `crashOn`.
+    const crashingSink = (crashOn: string) => {
+      const sink = jsonlJournal(journal);
+      let dead = false;
+      return (e: AgentEvent) => {
+        if (dead) return;
+        sink(e);
+        if (e.type === 'message' && e.message.content.some((p) => p.type === 'tool_call' && p.id === crashOn)) dead = true;
+      };
+    };
+    const read = (id: string) => ({ toolCalls: [{ id, name: 'read', input: { path: 'a.txt' } }] });
+
+    const p1 = new ScriptedProvider([read('call_1'), read('call_2')]);
+    await runAgent({ provider: p1, model: 't', env, tools: fsTools(), sinks: [crashingSink('call_2')] }, 'task');
+
+    const in1 = resumeInput(loadJournal(journal), { tools: fsTools() })!;
+    assert.deepEqual(validateTranscript(in1), []);
+    const p2 = new ScriptedProvider([read('call_3')]);
+    await runAgent({ provider: p2, model: 't', env, tools: fsTools(), sinks: [crashingSink('call_3')] }, in1);
+
+    const loaded = loadJournal(journal);
+    assert.equal(loaded.lastEpoch, 0);
+    const in2 = resumeInput(loaded, { tools: fsTools() })!;
+    const ids = in2.flatMap((m) => m.content.filter((p) => p.type === 'tool_call').map((p: any) => p.id));
+    assert.deepEqual(ids, ['call_1', 'call_2', 'call_3'], 'one copy of each call, from the latest session');
+    assert.deepEqual(validateTranscript(in2), []);
+    assert.equal(in2.filter((m) => m.meta?.kind === 'prompt').length, 1);
+
+    // An explicit sessionId still selects that session.
+    const first = loadJournal(journal, { sessionId: JSON.parse(readFileSync(journal, 'utf8').split('\n')[0]).sessionId });
+    assert.deepEqual(first.epochs.get(0)!.flatMap((m) => m.content.filter((p) => p.type === 'tool_call').map((p: any) => p.id)), ['call_1', 'call_2']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('journal resume marks interrupted calls by effect', () => {
   const msgs: Message[] = [
     { role: 'user', content: [{ type: 'text', text: 'task' }], meta: { kind: 'prompt' } },

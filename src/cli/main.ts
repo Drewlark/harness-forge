@@ -278,8 +278,12 @@ async function main(argv: string[]) {
       if (!input) return print(`journal ${journal} shows a finished run (${loaded.result?.status}); nothing to resume`, false);
       const task = input.find((m) => m.meta?.kind === 'prompt' || m.meta?.kind === 'summary');
       const h = await buildHarness(spec, { task: task ? JSON.stringify(task.content).slice(0, 2000) : undefined });
-      const r = await new Session({ ...h.config }).run(input);
+      const ac = new AbortController();
+      process.on('SIGINT', () => ac.abort('SIGINT'));
+      const r = await new Session({ ...h.config, signal: ac.signal }).run(input);
       print(`\n${summarizeRun(r)}\n\n${r.finalText}`, false);
+      await h.dispose();
+      process.exitCode = r.status === 'completed' ? 0 : 2;
       return;
     }
     case 'report': {
