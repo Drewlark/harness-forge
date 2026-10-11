@@ -71,6 +71,8 @@ export function createProvider(model: HarnessSpec['model']): ModelProvider {
       return new OpenAICompatibleProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY, baseURL: model.baseURL, name: model.baseURL ? new URL(model.baseURL).hostname : 'openai' });
     case 'scripted':
       throw new Error('scripted provider must be passed programmatically via BuildOptions.provider');
+    default:
+      throw new Error(`unknown model provider "${model.provider}" (expected anthropic or openai-compatible)`);
   }
 }
 

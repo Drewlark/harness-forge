@@ -303,6 +303,18 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   async generate(req: ModelRequest, opts: GenerateOptions = {}): Promise<ModelResponse> {
+    try {
+      return await this.generateOnce(req, opts);
+    } catch (e) {
+      // The SDK's message for missing credentials doesn't say which variable to set.
+      if (/could not resolve authentication method/i.test((e as Error)?.message ?? '')) {
+        throw new Error('No Anthropic API credentials found. Set ANTHROPIC_API_KEY, or name another variable with --api-key-env / model.apiKeyEnv.', { cause: e });
+      }
+      throw e;
+    }
+  }
+
+  private async generateOnce(req: ModelRequest, opts: GenerateOptions): Promise<ModelResponse> {
     const client = await this.client();
     const body = this.toBody(req) as any;
     const useBeta = Array.isArray(body.betas) && body.betas.length > 0;

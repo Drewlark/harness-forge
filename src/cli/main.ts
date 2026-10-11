@@ -95,8 +95,15 @@ function params(v: Record<string, any>): BlueprintParams {
   };
 }
 
+/** Throw a usage error unless the positional argument is present. */
+function need(arg: string | undefined, usage: string): string {
+  if (!arg) throw new Error(`usage: ${usage}`);
+  return arg;
+}
+
 async function loadSpec(ref: string, v: Record<string, any>): Promise<HarnessSpec> {
   if (ref.endsWith('.json')) {
+    if (!existsSync(ref)) throw new Error(`spec file not found: ${ref}`);
     const spec = JSON.parse(readFileSync(ref, 'utf8')) as HarnessSpec;
     if (v.cwd) spec.environment.cwd = v.cwd;
     if (v.model) spec.model.model = v.model;
@@ -163,6 +170,7 @@ async function main(argv: string[]) {
     }
     case 'components': {
       const comps = listComponents(v.category as ComponentCategory | undefined);
+      if (v.category && !comps.length) throw new Error(`unknown category "${v.category}" (one of: ${[...new Set(listComponents().map((c) => c.category))].join(', ')})`);
       if (v.json) return print(comps.map(({ build: _b, ...c }) => c), true);
       for (const c of comps) print(`${c.name}  [${c.category}, overhead: ${c.overhead}]\n  ${c.summary}\n  use when: ${c.whenToUse}${c.avoidWhen ? `\n  avoid when: ${c.avoidWhen}` : ''}\n`, false);
       return;
@@ -223,7 +231,7 @@ async function main(argv: string[]) {
       return;
     }
     case 'describe': {
-      const spec = await loadSpec(rest[0], v);
+      const spec = await loadSpec(need(rest[0], 'hforge describe <spec.json|blueprint> ["<task>"]'), v);
       const h = await buildHarness({ ...spec, telemetry: {} }, { task: rest.slice(1).join(' ') || undefined });
       print(v.json ? JSON.stringify(spec, null, 2) : h.describe(), false);
       await h.dispose();
@@ -249,7 +257,7 @@ async function main(argv: string[]) {
       return;
     }
     case 'loop': {
-      const spec = await loadSpec(rest[0], v);
+      const spec = await loadSpec(need(rest[0], 'hforge loop <spec.json|blueprint> [--dry-run]'), v);
       if (!spec.outerLoop) throw new Error(`spec ${spec.name} has no outerLoop section (try the overnight-backlog blueprint)`);
       const h = await buildHarness(spec, { task: rest.slice(1).join(' ') || undefined });
       if (v['dry-run']) return print(h.describe(), false);
@@ -261,8 +269,10 @@ async function main(argv: string[]) {
       return;
     }
     case 'resume': {
-      const [ref, journal] = rest;
-      const spec = await loadSpec(ref, v);
+      const usage = 'hforge resume <spec.json|blueprint> <journal.jsonl>';
+      const spec = await loadSpec(need(rest[0], usage), v);
+      const journal = need(rest[1], usage);
+      if (!existsSync(journal)) throw new Error(`journal not found: ${journal}`);
       const loaded = loadJournal(journal);
       const input = resumeInput(loaded, { pending: 'interrupt' });
       if (!input) return print(`journal ${journal} shows a finished run (${loaded.result?.status}); nothing to resume`, false);
@@ -273,7 +283,8 @@ async function main(argv: string[]) {
       return;
     }
     case 'report': {
-      const [journal] = rest;
+      const journal = need(rest[0], 'hforge report <journal.jsonl>');
+      if (!existsSync(journal)) throw new Error(`journal not found: ${journal}`);
       try {
         const telemetryModule = '../telemetry/index.ts';
         const mod: any = await import(telemetryModule);
@@ -287,10 +298,11 @@ async function main(argv: string[]) {
     }
     case 'overlay': {
       const [target, ref] = rest;
-      const spec = await loadSpec(ref, v);
+      const usage = 'hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]';
+      if (target !== 'claude-code' && target !== 'codex') throw new Error(`usage: ${usage}`);
+      const spec = await loadSpec(need(ref, usage), v);
       const dir = path.resolve(v.dir ?? spec.environment.cwd ?? '.');
-      mkdirSync(dir, { recursive: true });
-      if (target !== 'claude-code' && target !== 'codex') throw new Error('usage: hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]');
+      if (!v['dry-run']) mkdirSync(dir, { recursive: true });
       const ov = await import('../overlays/index.ts');
       if (v.objective) spec.description = v.objective;
       const overlay = ov.overlaySpecFromHarnessSpec(spec);
@@ -342,6 +354,12 @@ async function main(argv: string[]) {
       throw new Error(`unknown command "${cmd}" (try: hforge --help)`);
   }
 }
+
+// `hforge components | head` closes stdout early; that is not an error.
+process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EPIPE') process.exit(0);
+  throw e;
+});
 
 main(process.argv.slice(2)).catch((e) => {
   process.stderr.write(`hforge: ${(e as Error).message}\n`);
