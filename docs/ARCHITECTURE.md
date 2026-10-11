@@ -35,7 +35,7 @@ harness-forge is a toolkit for assembling **the agent harness a task needs**, fr
 6. **Hooks have explicit guarantees.** `policy` hooks always run and fail closed; `transform` hooks may mutate and short-circuit; `observer` hooks always run and can only add context. A deny can never be downgraded by a later hook (ADK #4910 let first-returns-wins skip governance hooks).
 7. **Degradation is visible.** Truncation, unknown model capabilities, summarizer failures and similar events emit `degraded` hook events. They are never silent (LibreChat #15218).
 8. **Every component is optional and measurable.** Harness scaffolding encodes assumptions about what the model can't do, and those expire as models improve (Anthropic, Claude Code turning off TodoWrite for newer models). Each component can be removed, and the eval kit supports ablations against a minimal baseline.
-9. **Zero runtime dependencies in core.** Provider SDKs are optional peer dependencies loaded lazily. The TypeScript runs directly on Node ≥23.6 (type stripping) or Bun with no build step. This avoids the supply-chain and version-churn problems of frameworks (Mastra shipping three AI SDK majors; the 2026-06 npm hijack).
+9. **Zero runtime dependencies in core.** Provider SDKs are optional peer dependencies loaded lazily. The TypeScript runs directly on Node ≥23.6 (type stripping) with no build step. This avoids the supply-chain and version-churn problems of frameworks (Mastra shipping three AI SDK majors; the 2026-06 npm hijack).
 
 ## Core contracts (`src/core/types.ts`)
 
@@ -51,7 +51,7 @@ harness-forge is a toolkit for assembling **the agent harness a task needs**, fr
 | `ContextStrategy` | epoch transitions | `maybeTransition(state, session) → EpochTransition | null` |
 | `PermissionResolver` | resolves `ask` | `(call, reason, session) → allow/deny` |
 | `SessionHandle` | what tools/hooks see | state, usage, turn, messages(), emit, steer, requestStop(reason, status), requestContextReset, setModel, subscribe, contextUsage |
-| `RunResult` | outcome | status ∈ completed, stopped, max_turns, budget_exceeded, aborted, refused, unverified, stuck, blocked, impossible, error |
+| `RunResult` | outcome | status ∈ completed, stopped, max_turns, budget_exceeded, aborted, refused, unverified, stuck, blocked, impossible, deferred, error |
 
 ### Lifecycle events (HookBus)
 
@@ -106,7 +106,8 @@ Per turn:
 | Telemetry / Evals | `src/telemetry/`, `src/evals/` | traces, OTel GenAI export, reports, eval suites, graders, pass@k/pass^k, paired comparisons, ablations |
 | Integrations | `src/integrations/` | MCP client, skills loader, instruction files (AGENTS.md/CLAUDE.md), memory store, web fetch |
 | Overlays / Engines | `src/overlays/`, `src/engines/` | generate Claude Code / Codex configurations (hooks, subagents, skills, loop scripts); drive `claude -p` / `codex exec` as episode engines |
-| Compose | `src/compose/` | harness specs, component registry, blueprints, CLI |
+| Compose | `src/compose/` | harness specs, component registry, blueprints, recommender, LLM designer |
+| CLI | `src/cli/` | `hforge` |
 
 ## Why these choices (framework deficiencies we address)
 
@@ -120,6 +121,6 @@ Per turn:
 | Framework-hidden prompts ("can't see what's sent") | Requests are plain data (`buildRequest()`); `recorder` middleware; ScriptedProvider shows exact requests in tests |
 | Provider lock-in / vendored SDK majors | Thin neutral message model; lazy optional SDKs |
 | Weak autonomy: agents ask permission, declare victory early, tamper with tests | autoContinue, goal tracker with harness verification, integrity guards, explicit impossible/blocked exits, fresh-context judges |
-| No sandbox by default | Environment port with OS sandboxes; path confinement even for local |
+| No sandbox by default | Environment port with OS sandboxes (Seatbelt tested on macOS; bwrap and Docker generate their arguments but have not been run on a real host, see `VALIDATION.md`); `auto` falls back to local with a warning when no sandbox is available; path confinement even for local |
 
-See `docs/COMPONENTS.md` for the catalog and `docs/PATTERNS.md` for how to choose a harness shape.
+See `docs/COMPONENTS.md` for the catalog, and the skill's `plugin/skills/harness-forge/references/task-analysis.md` and `blueprints.md` for how to choose a harness shape.

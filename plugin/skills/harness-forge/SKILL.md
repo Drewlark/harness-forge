@@ -1,6 +1,6 @@
 ---
 name: harness-forge
-description: Design and build a custom agent harness for a specific task — choose the loop shape, tools, environment/sandbox, hooks, context strategy, verification, autonomy controls (stop gates, goal tracking, stuck detection, budgets, nudges), orchestration topology and evals — then generate it as a runnable harness-forge spec, a TypeScript harness, or a Claude Code/Codex overlay (hooks, subagents, loop scripts). Use when someone wants an agent (or Claude itself) to run a task autonomously or for hours, wants "the right harness" for a job, asks how to structure an agent loop, needs hooks/guardrails/verification for unattended runs, or wants to compare harness configurations.
+description: Design and build a custom agent harness for a specific task — choose the loop shape, tools, environment/sandbox, hooks, context strategy, verification, autonomy controls (stop gates, goal tracking, stuck detection, budgets, nudges), orchestration topology and evals — then generate it as a runnable harness-forge spec, a TypeScript harness, or a Claude Code/Codex overlay (hooks and loop scripts). Use when someone wants an agent (or Claude itself) to run a task autonomously or for hours, wants "the right harness" for a job, asks how to structure an agent loop, needs hooks/guardrails/verification for unattended runs, or wants to compare harness configurations.
 ---
 
 # harness-forge
@@ -38,7 +38,7 @@ Answer from the request, the repo and sensible defaults; ask the user only for t
 ### 2. Choose the delivery mode
 | Mode | Use when | How |
 |---|---|---|
-| **Claude Code overlay** | The worker should be Claude Code itself in a repo (coding, maintenance); you want hooks/subagents/loop scripts around it | `hforge overlay claude-code <spec|blueprint> --dir <repo>` → `.claude/settings.json` hooks, `.claude/agents`, `harness/ralph.sh` |
+| **Claude Code overlay** | The worker should be Claude Code itself in a repo (coding, maintenance); you want hooks/subagents/loop scripts around it | `hforge overlay claude-code <spec|blueprint> --dir <repo>` → `.claude/settings.json` hooks, a CLAUDE.md section, and `harness/ralph.sh` for loop blueprints |
 | **Standalone harness** | Custom tools/models/providers, OS sandbox control, embedding in an app, evals/ablations, precise loop control | `hforge init <blueprint> --out harness.json` → edit → `hforge run harness.json "<task>"`, or a TS file using `buildHarness()` / `Session` |
 | **CLI-engine outer loop** | Overnight backlogs using Claude Code/Codex as the per-episode worker with harness-owned verification | `src/engines/outer-loop-cli.ts` (`runCliOuterLoop`) or the overlay's loop script |
 
@@ -51,13 +51,13 @@ Run `hforge recommend "<task>" [--verify "<cmd>"]... [--plan PLAN.md] [--metric 
 | `autonomous-coding` | single writer + harness-verified goal | features/fixes in one session |
 | `bugfix-repro` | reproduce → fix → prove | bugs, regressions |
 | `overnight-backlog` | outer loop of fresh episodes over PLAN.md | backlogs, migrations, greenfield builds |
-| `research-report` | read-only + rubric-judged report | investigations, synthesis |
-| `doc-writer` | generator–evaluator | docs/specs with a quality bar |
 | `metric-optimizer` | keep/discard experiment loop | perf tuning, eval hill-climbing |
+| `research-report` | read-only search + rubric-judged report | investigations, synthesis |
+| `doc-writer` | generator–evaluator | docs/specs with a quality bar |
 | `ops-investigation` | read-only plan mode | incidents, audits |
 | `code-review` | fresh-context skeptic | reviewing (agent) changes |
 
-The first four (plus `metric-optimizer`) change code; the last four are read-only apart from their report. The recommender prefers a code-changing blueprint whenever the task asks for changes, even if it also says "analyze", "understand", "explain" or "compare"; `--read-only` overrides that and the output warns when it does. If the recommendation is read-only but the user expects edits, that is a misclassification: switch blueprints.
+The first five change code. The last four don't edit code: `research-report` and `doc-writer` write their deliverable and are graded by a rubric judge; `ops-investigation` and `code-review` run in read-only plan mode. The recommender prefers a code-changing blueprint whenever the task asks for changes, even if it also says "analyze", "understand", "explain" or "compare"; `--read-only` overrides that and the output warns when it does. If the recommendation is read-only but the user expects edits, that is a misclassification: switch blueprints.
 
 For a model-refined design, `hforge design "<task>" --context "<repo facts: languages, test commands, layout>" [hints] --out harness.json` runs the recommender, then has a model refine the spec against the live component catalog. The result is validated: known components, real verifiers, limits set. You can also do this refinement yourself with the catalog.
 
