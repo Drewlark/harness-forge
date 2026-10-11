@@ -10,7 +10,9 @@
  *  - `addContext` strings accumulate across all handlers that ran.
  *  - `stopSession` from any handler is sticky and short-circuits.
  *  - A throwing / timed-out handler is skipped when failMode='open' (default)
- *    and converted to deny/block when failMode='closed'.
+ *    and converted to deny/block when failMode='closed' (the default for policy hooks).
+ *    The result also records it in `failedClosed`, so the session can stop on events
+ *    whose decisions it does not otherwise honor (turn.start, model.request, …).
  */
 import type {
   HookEventName,
@@ -30,6 +32,8 @@ export interface HookRunResult<E extends HookEventName> {
   stopSession?: HookOutcome['stopSession'];
   /** Names of hooks that produced a non-empty outcome. */
   fired: Array<{ hook: string; outcome: HookOutcome }>;
+  /** The first fail-closed hook that threw or timed out (its deny/block is also in `decision`). */
+  failedClosed?: { hook: string; reason: string };
 }
 
 export function matchTool(matcher: string | RegExp | undefined, toolName: string | undefined): boolean {
@@ -125,6 +129,7 @@ export class HookBus {
         if (failMode === 'closed' && tier !== 'observer') {
           const decision = name === 'tool.call' || name === 'permission.request' ? 'deny' : 'block';
           outcome = { decision, reason: `hook ${hookName} failed closed: ${(error as Error)?.message ?? error}` };
+          result.failedClosed ??= { hook: hookName, reason: outcome.reason! };
         } else {
           continue;
         }

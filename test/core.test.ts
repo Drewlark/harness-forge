@@ -123,6 +123,62 @@ test('tool.call deny short-circuits and ask routes to permission resolver', asyn
   assert.match(JSON.stringify(results[0]), /no reading today/);
 });
 
+test('tool.call block is treated as deny, including on the policy re-check of rewritten input', async () => {
+  const env = new MemoryEnvironment();
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'write', input: { path: 'a.txt', content: 'x' } }, { name: 'write', input: { path: 'b.txt', content: 'x' } }] },
+    { text: 'end' },
+  ]);
+  const r = await runAgent(
+    {
+      provider,
+      model: 't',
+      env,
+      tools: fsTools(),
+      hooks: [
+        { event: 'tool.call', name: 'test:block-a', tier: 'policy', handler: ({ payload }) => ((payload.call.input as any).path === 'a.txt' ? { decision: 'block', reason: 'a is off limits' } : undefined) },
+        // b.txt is rewritten to c.txt; the policy re-check blocks the rewritten input.
+        { event: 'tool.call', name: 'test:rewrite', handler: ({ payload }) => ((payload.call.input as any).path === 'b.txt' ? { updatedInput: { path: 'c.txt', content: 'x' } } : undefined) },
+        { event: 'tool.call', name: 'test:block-c', tier: 'policy', priority: 200, handler: ({ payload }) => ((payload.call.input as any).path === 'c.txt' ? { decision: 'block', reason: 'c is off limits' } : undefined) },
+      ],
+    },
+    'go',
+  );
+  assert.equal(r.status, 'completed');
+  assert.equal(await env.exists('a.txt'), false);
+  assert.equal(await env.exists('c.txt'), false);
+  const results = JSON.stringify(provider.requests[1].messages.at(-1)!.content);
+  assert.match(results, /Permission denied for write: a is off limits/);
+  assert.match(results, /Permission denied for write: c is off limits/);
+});
+
+test('a fail-closed policy hook that throws on a loop event stops the session; ordinary returns do not', async () => {
+  for (const event of ['session.start', 'turn.start', 'turn.end', 'model.request', 'model.response'] as const) {
+    const provider = new ScriptedProvider([{ text: 'done' }]);
+    const r = await runAgent(
+      { provider, model: 't', env: new MemoryEnvironment(), hooks: [{ event, name: 'test:broken-policy', tier: 'policy', handler: () => { throw new Error('policy store unreachable'); } }] },
+      'go',
+    );
+    assert.equal(r.status, 'error', event);
+    assert.match(r.reason ?? '', new RegExp(`${event.replace('.', '\\.')} policy failed: hook test:broken-policy failed closed: policy store unreachable`));
+  }
+  // An observer that throws (fail-open by tier) and a policy hook that returns 'block' normally do not stop the run.
+  const r2 = await runAgent(
+    {
+      provider: new ScriptedProvider([{ text: 'done' }]),
+      model: 't',
+      env: new MemoryEnvironment(),
+      hooks: [
+        { event: 'turn.start', tier: 'observer', handler: () => { throw new Error('ignored'); } },
+        { event: 'turn.start', tier: 'policy', handler: () => ({ decision: 'block', reason: 'not a failure' }) },
+        { event: 'model.request', tier: 'transform', handler: () => { throw new Error('fail-open transform'); } },
+      ],
+    },
+    'go',
+  );
+  assert.equal(r2.status, 'completed');
+});
+
 test('hook bus ordering, mutation chaining, and failMode', async () => {
   const bus = new HookBus();
   const order: string[] = [];

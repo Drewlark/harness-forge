@@ -53,6 +53,8 @@ import {
 const DEFAULT_MAX_RESULT_CHARS = 60_000;
 /** Corrective turns allowed when the final answer fails outputSchema; then the run ends with status 'error'. */
 const MAX_OUTPUT_RETRIES = 5;
+/** Loop events whose hook decisions are not otherwise honored; a fail-closed hook failure on them stops the run with status 'error'. */
+const STOP_ON_FAILED_POLICY = new Set<HookEventName>(['session.start', 'turn.start', 'turn.end', 'model.request', 'model.response']);
 
 interface PendingContext {
   text: string;
@@ -237,6 +239,13 @@ export class Session implements SessionHandle {
     const r = await this.hooks.run(name, payload, this);
     for (const c of r.contexts) this.pending.push({ text: c, kind: 'reminder', source: `hook:${name}` });
     if (r.stopSession) this.requestStop(r.stopSession.reason, r.stopSession.status ?? 'stopped');
+    // Fail closed where no decision is honored: a broken policy hook on these events stops the run
+    // instead of being silently ignored (ARCHITECTURE invariant 6).
+    if (r.failedClosed && STOP_ON_FAILED_POLICY.has(name)) {
+      const reason = `${name} policy failed: ${r.failedClosed.reason}`;
+      this.requestStop(reason, 'error');
+      throw new StopSession(reason, 'error');
+    }
     return r;
   }
 
@@ -678,15 +687,16 @@ export class Session implements SessionHandle {
           continue;
         }
         const recheck = await this.hooks.run('tool.call', { call: finalInfo }, this, { tiers: ['policy'] });
-        const order = ['allow', 'ask', 'defer', 'deny'];
+        const order = ['allow', 'ask', 'defer', 'deny', 'block'];
         if (recheck.decision && order.indexOf(recheck.decision) > order.indexOf(pre.decision ?? '')) {
           pre.decision = recheck.decision;
           pre.reason = recheck.reason ?? pre.reason;
           pre.fired.push(...recheck.fired);
         }
       }
-      if (pre.decision === 'deny') {
-        const deniedBy = [...pre.fired].reverse().find((f) => f.outcome.decision === 'deny')?.hook;
+      // 'block' is a valid HookDecision; on tool.call it means the same as deny.
+      if (pre.decision === 'deny' || pre.decision === 'block') {
+        const deniedBy = [...pre.fired].reverse().find((f) => f.outcome.decision === 'deny' || f.outcome.decision === 'block')?.hook;
         prepared.push({ index: i, info: finalInfo, tool, denied: true, immediate: { content: `Permission denied for ${c.name}: ${pre.reason ?? 'blocked by policy'}`, isError: true, meta: { errorKind: 'denied', deniedBy } } });
         continue;
       }
@@ -735,6 +745,7 @@ export class Session implements SessionHandle {
   private async resolvePermission(info: ToolCallInfo, reason: string): Promise<{ decision: 'allow' | 'deny'; reason?: string }> {
     const r = await this.runHooks('permission.request', { call: info, reason });
     if (r.decision === 'allow' || r.decision === 'deny') return { decision: r.decision, reason: r.reason };
+    if (r.decision === 'block') return { decision: 'deny', reason: r.reason };
     if (this.config.permissions) return this.config.permissions(info, reason, this);
     return { decision: 'deny', reason: `${reason} (no permission resolver configured; running headless)` };
   }

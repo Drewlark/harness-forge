@@ -442,7 +442,7 @@ export type HookDecision = 'allow' | 'deny' | 'ask' | 'defer' | 'block' | 'conti
 
 export interface HookOutcome {
   /**
-   * tool.call: allow (skip further checks) | deny (return error to model) | ask (route to permission resolver)
+   * tool.call: allow (skip further checks) | deny or block (return error to model) | ask (route to permission resolver)
    *            | defer (pause the whole run before executing; status 'deferred', resumable)
    * permission.request: allow | deny
    * tool.result: block (mark result as error + reason)

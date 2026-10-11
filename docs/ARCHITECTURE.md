@@ -59,12 +59,13 @@ harness-forge is a toolkit for assembling **the agent harness a task needs**, fr
 
 | Event | Honored outcomes |
 |---|---|
-| `tool.call` | `allow` (explicit approval), `deny`, `ask` (→ `permission.request` hooks → `PermissionResolver` → headless default: deny), `updatedInput` |
+| `tool.call` | `allow` (explicit approval), `deny` (`block` means the same), `ask` (→ `permission.request` hooks → `PermissionResolver` → headless default: deny), `updatedInput` |
 | `permission.request` | `allow`, `deny` |
 | `tool.result` | `updatedResult`, `block` (mark as error, append reason) |
 | `stop` | `block` (refuse to stop; reason becomes feedback) |
 | `prompt.submit` | `block` |
 | `model.request` / `model.response` | `updatedRequest` / `updatedResponse` |
+| `session.start`, `turn.start`, `turn.end`, `model.request`, `model.response` | no decisions; a fail-closed (policy) hook that throws or times out stops the run with status `error` |
 | any | `addContext` (appended at next boundary), `stopSession {reason, status}` |
 
 ### The loop (`src/core/session.ts`)
