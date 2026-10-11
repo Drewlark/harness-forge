@@ -29,6 +29,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
   { match: 'claude-opus-5', window: 1_000_000, preRotTokens: 300_000, maskAt: 0.6, compactAt: 1, hardAt: 0.9 },
   { match: 'claude-opus-4', window: 1_000_000, preRotTokens: 200_000, maskAt: 0.6, compactAt: 1, hardAt: 0.9 },
   { match: 'claude-sonnet', window: 1_000_000, preRotTokens: 200_000, maskAt: 0.6, compactAt: 1, hardAt: 0.9 },
+  { match: 'claude-haiku-5', window: 1_000_000, preRotTokens: 200_000, maskAt: 0.6, compactAt: 1, hardAt: 0.9 },
   { match: 'claude-haiku', window: 200_000, preRotTokens: 120_000, maskAt: 0.6, compactAt: 1, hardAt: 0.85 },
   { match: 'gpt-5', window: 400_000, preRotTokens: 200_000, maskAt: 0.6, compactAt: 1, hardAt: 0.85 },
   { match: 'gemini', window: 1_000_000, preRotTokens: 200_000, maskAt: 0.6, compactAt: 1, hardAt: 0.9 },

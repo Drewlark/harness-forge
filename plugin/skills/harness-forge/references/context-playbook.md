@@ -40,8 +40,9 @@ Thinking blocks are stripped from carried-over turns, and read-before-edit state
 | Model | window | pre-rot budget | mask at | compact at |
 |---|---|---|---|---|
 | claude-fable-5 / mythos-5 | 1M | 400K | 60% | 100% |
-| claude-opus-5 | 1M | 300K | 60% | 100% |
+| claude-opus-5 / opus-5-5 | 1M | 300K | 60% | 100% |
 | claude-opus-4 / sonnet | 1M | 200K | 60% | 100% |
+| claude-haiku-5-5 | 1M | 200K | 60% | 100% |
 | claude-haiku-4-5 | 200K | 120K | 60% | 100% |
 | gpt-5 family | 400K | 200K | 60% | 100% |
 | unknown | 200K | min(60% window, 160K) | 60% | 100% |

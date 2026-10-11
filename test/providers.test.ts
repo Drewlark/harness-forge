@@ -57,6 +57,32 @@ test('Anthropic toBody: cache layout, thinking/opaque replay, tool results, syst
   assert.equal(haiku.output_config, undefined, 'no effort on Haiku 4.5');
 });
 
+test('Anthropic toBody follows each model\'s rules for disabling thinking and forcing tools', () => {
+  const p = new AnthropicProvider();
+  const body = (model: string, over: Partial<ModelRequest> = {}): any => p.toBody(req({ model, ...over }));
+  const off = (effort?: 'low' | 'high' | 'max') => ({ reasoning: { enabled: false, ...(effort ? { effort } : {}) } });
+
+  assert.deepEqual(body('claude-opus-5', off('high')).thinking, { type: 'disabled' });
+  assert.equal(body('claude-opus-5', off('max')).thinking, undefined, 'Opus 5 rejects disabled thinking above high effort');
+  assert.equal(body('claude-opus-5-5', off('low')).thinking, undefined, 'Opus 5.5 thinking cannot be disabled');
+  assert.equal(body('claude-fable-5-1', off()).thinking, undefined);
+  assert.deepEqual(body('claude-sonnet-5-5', off('low')).thinking, { type: 'between_tools' });
+  assert.equal(body('claude-sonnet-5-5', off('max')).thinking, undefined);
+  assert.deepEqual(body('claude-sonnet-4-6', off()).thinking, { type: 'disabled' });
+
+  assert.deepEqual(body('claude-opus-5', { toolChoice: 'required' }).tool_choice, { type: 'any' });
+  for (const m of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1']) {
+    assert.deepEqual(body(m, { toolChoice: 'required' }).tool_choice, { type: 'auto' }, `${m} rejects forced tool choice`);
+    assert.deepEqual(body(m, { toolChoice: { name: 'read' } }).tool_choice, { type: 'auto' });
+    assert.deepEqual(body(m, { toolChoice: 'none' }).tool_choice, { type: 'none' });
+  }
+  assert.equal(body('claude-opus-5-5').fallbacks, 'default');
+  assert.equal(body('claude-haiku-5-5').fallbacks, undefined);
+  assert.equal(p.capabilities('claude-haiku-5-5').contextWindow, 1_000_000);
+  assert.equal(p.capabilities('claude-sonnet-5-5').midConversationSystem, true);
+  assert.equal(p.capabilities('claude-sonnet-5').midConversationSystem, undefined);
+});
+
 test('Anthropic fromMessage maps blocks, stop reasons and usage', () => {
   const r = new AnthropicProvider().fromMessage({
     id: 'm1',

@@ -21,7 +21,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execSync } from 'node:child_process';
-import { BLUEPRINTS, getBlueprint, type BlueprintParams } from '../compose/blueprints.ts';
+import { BLUEPRINTS, DEFAULT_MODEL, getBlueprint, type BlueprintParams } from '../compose/blueprints.ts';
 import { buildHarness } from '../compose/build.ts';
 import { listComponents, type ComponentCategory } from '../compose/registry.ts';
 import { recommendHarness, specFromRecommendation, type TaskHints } from '../compose/recommend.ts';
@@ -310,10 +310,10 @@ async function main(argv: string[]) {
       const { designHarness } = await import('../compose/designer.ts');
       const { createProvider } = await import('../compose/build.ts');
       const p = params(v);
-      const provider = createProvider({ provider: p.provider ?? 'anthropic', model: p.model ?? 'claude-opus-5', baseURL: p.baseURL, apiKeyEnv: p.apiKeyEnv });
+      const provider = createProvider({ provider: p.provider ?? 'anthropic', model: p.model ?? DEFAULT_MODEL, baseURL: p.baseURL, apiKeyEnv: p.apiKeyEnv });
       const res = await designHarness(task, {
         provider,
-        model: p.model ?? 'claude-opus-5',
+        model: p.model ?? DEFAULT_MODEL,
         params: p,
         context: v.context,
         hints: { verifyCommands: v.verify, planFile: v.plan, metricCommand: v.metric, readOnly: v['read-only'], subjective: v.subjective, highRisk: v['high-risk'], untrustedInputs: v.untrusted, parallelizable: v.parallel, humanAvailable: v.human, expectedMinutes: v.minutes ? Number(v.minutes) : undefined },

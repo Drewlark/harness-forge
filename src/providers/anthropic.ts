@@ -41,17 +41,20 @@ export interface AnthropicProviderOptions {
   /**
    * Server-side refusal fallbacks (`fallbacks: "default"`, beta server-side-fallback-2026-07-01):
    * on a safety-classifier refusal the API re-runs the request on a permitted fallback model inside
-   * the same call. Default: enabled for claude-opus-5 and claude-fable-5-1 on the first-party API.
+   * the same call. Default: enabled on the first-party API for the models in FALLBACK_MODELS.
    */
   serverFallbacks?: boolean;
 }
 
-const FALLBACK_MODELS = ['claude-opus-5', 'claude-fable-5-1'];
+const FALLBACK_MODELS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5'];
 
+/** Prefix table: the first matching prefix wins, so more specific ids come first. */
 const CONTEXT: Array<[prefix: string, caps: ModelCapabilities]> = [
   ['claude-fable-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-mythos-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-opus-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-sonnet-5-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-haiku-5-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-opus-4-8', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-opus-4', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
   ['claude-sonnet-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
@@ -61,6 +64,39 @@ const CONTEXT: Array<[prefix: string, caps: ModelCapabilities]> = [
 
 export function anthropicCapabilities(model: string): ModelCapabilities {
   return CONTEXT.find(([p]) => model.startsWith(p))?.[1] ?? { contextWindow: 200_000, maxOutputTokens: 32_000, promptCaching: true };
+}
+
+/**
+ * What each model accepts for the two request fields whose rules changed across generations:
+ *  - turning thinking off: Fable 5/5.1, Mythos 5/5.1 and Opus 5.5 reject `{type: "disabled"}` at every
+ *    effort (thinking is always on; effort is the only control). Opus 5 and Haiku 5.5 accept it only at
+ *    effort `high` or below. Sonnet 5.5 rejects it and takes `{type: "between_tools"}` instead, also only
+ *    at `high` or below. Where no off switch is accepted the field is omitted and the model runs adaptive.
+ *  - forced tool choice (`any` / named tool): rejected by Fable 5.1, Mythos 5.1, Opus 5.5 and Sonnet 5.5.
+ *    The request falls back to `auto`; callers that need structured output should use `outputSchema`.
+ */
+interface RequestRules {
+  thinkingOff: 'disabled' | 'between_tools' | 'none';
+  /** thinkingOff applies only at these efforts (undefined effort means the model default). */
+  offEfforts?: ReadonlyArray<string | undefined>;
+  forcedToolChoice: boolean;
+}
+
+const UP_TO_HIGH = [undefined, 'low', 'medium', 'high'];
+
+const RULES: Array<[prefix: string, rules: RequestRules]> = [
+  ['claude-fable-5-1', { thinkingOff: 'none', forcedToolChoice: false }],
+  ['claude-mythos-5-1', { thinkingOff: 'none', forcedToolChoice: false }],
+  ['claude-fable-5', { thinkingOff: 'none', forcedToolChoice: true }],
+  ['claude-mythos-5', { thinkingOff: 'none', forcedToolChoice: true }],
+  ['claude-opus-5-5', { thinkingOff: 'none', forcedToolChoice: false }],
+  ['claude-opus-5', { thinkingOff: 'disabled', offEfforts: UP_TO_HIGH, forcedToolChoice: true }],
+  ['claude-sonnet-5-5', { thinkingOff: 'between_tools', offEfforts: UP_TO_HIGH, forcedToolChoice: false }],
+  ['claude-haiku-5-5', { thinkingOff: 'disabled', offEfforts: UP_TO_HIGH, forcedToolChoice: true }],
+];
+
+export function anthropicRequestRules(model: string): RequestRules {
+  return RULES.find(([p]) => model.startsWith(p))?.[1] ?? { thinkingOff: 'disabled', forcedToolChoice: true };
 }
 
 function mapStop(r: string | null | undefined): StopReason {
@@ -153,9 +189,12 @@ export class AnthropicProvider implements ModelProvider {
             },
       );
     }
+    const rules = anthropicRequestRules(req.model);
     if (req.toolChoice) {
       const tc = req.toolChoice;
-      body.tool_choice = tc === 'auto' ? { type: 'auto' } : tc === 'none' ? { type: 'none' } : tc === 'required' ? { type: 'any' } : { type: 'tool', name: tc.name };
+      const forced = tc !== 'auto' && tc !== 'none';
+      body.tool_choice =
+        tc === 'none' ? { type: 'none' } : tc === 'auto' || (forced && !rules.forcedToolChoice) ? { type: 'auto' } : tc === 'required' ? { type: 'any' } : { type: 'tool', name: tc.name };
     }
     const isHaiku45 = req.model.startsWith('claude-haiku-4-5');
     if (req.reasoning) {
@@ -163,8 +202,10 @@ export class AnthropicProvider implements ModelProvider {
       if (isHaiku45) {
         if (r.enabled) body.thinking = { type: 'enabled', budget_tokens: Math.max(1024, Math.min(16_000, (body.max_tokens as number) - 1)) };
       } else {
-        if (r.enabled === false) body.thinking = { type: 'disabled' };
-        else if (r.display || r.enabled) body.thinking = { type: 'adaptive', ...(r.display ? { display: r.display } : {}) };
+        if (r.enabled === false) {
+          const offAllowed = !rules.offEfforts || rules.offEfforts.includes(r.effort);
+          if (offAllowed && rules.thinkingOff !== 'none') body.thinking = { type: rules.thinkingOff };
+        } else if (r.display || r.enabled) body.thinking = { type: 'adaptive', ...(r.display ? { display: r.display } : {}) };
         if (r.effort) body.output_config = { ...(body.output_config as object), effort: r.effort };
       }
     }

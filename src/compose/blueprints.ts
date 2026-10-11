@@ -45,7 +45,7 @@ export interface Blueprint {
   build(p?: BlueprintParams): HarnessSpec;
 }
 
-const DEFAULT_MODEL = 'claude-opus-5';
+export const DEFAULT_MODEL = 'claude-opus-5-5';
 
 function model(p: BlueprintParams, fallbackEffort?: Effort): HarnessSpec['model'] {
   return {

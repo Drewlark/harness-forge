@@ -82,27 +82,44 @@ export function addUsage(t: UsageTotals, u: Usage, costUsd: number): void {
   t.modelCalls += 1;
 }
 
-/** Default price table ($/1M tokens). Override via AgentConfig.pricing. */
+/**
+ * Default price table ($/1M tokens, Anthropic first-party rates as of 2026-10). Override via
+ * AgentConfig.pricing. Lookup is by exact id, then by the longest matching prefix, so
+ * 'claude-opus-5-5' never falls through to 'claude-opus-5'.
+ */
 export const DEFAULT_PRICING: Record<string, ModelPricing> = {
   'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
   'claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   'claude-opus-4-8': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   'claude-opus-4-7': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   'claude-opus-4-6': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   'claude-sonnet-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
   'claude-sonnet-4-6': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, longPrompt: { aboveTokens: 100_000, multiplier: 5 } },
   'claude-haiku-4-5': { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
 };
 
+export function pricingFor(model: string, table: Record<string, ModelPricing> = DEFAULT_PRICING): ModelPricing | undefined {
+  if (table[model]) return table[model];
+  let best: [string, ModelPricing] | undefined;
+  for (const entry of Object.entries(table)) if (model.startsWith(entry[0]) && (!best || entry[0].length > best[0].length)) best = entry;
+  return best?.[1];
+}
+
 export function costOf(model: string, u: Usage, table: Record<string, ModelPricing> = DEFAULT_PRICING): number {
-  const p = table[model] ?? Object.entries(table).find(([k]) => model.startsWith(k))?.[1];
+  const p = pricingFor(model, table);
   if (!p) return 0;
+  const prompt = u.inputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+  const k = p.longPrompt && prompt > p.longPrompt.aboveTokens ? p.longPrompt.multiplier : 1;
   return (
-    (u.inputTokens * p.input +
-      u.outputTokens * p.output +
-      (u.cacheReadTokens ?? 0) * (p.cacheRead ?? p.input * 0.1) +
-      (u.cacheWriteTokens ?? 0) * (p.cacheWrite ?? p.input * 1.25)) /
+    (k *
+      (u.inputTokens * p.input +
+        u.outputTokens * p.output +
+        (u.cacheReadTokens ?? 0) * (p.cacheRead ?? p.input * 0.1) +
+        (u.cacheWriteTokens ?? 0) * (p.cacheWrite ?? p.input * 1.25))) /
     1_000_000
   );
 }

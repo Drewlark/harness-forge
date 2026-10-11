@@ -7,6 +7,7 @@ import { fsTools } from '../src/tools/fs.ts';
 import { searchTools } from '../src/tools/search.ts';
 import { validate, s } from '../src/core/schema.ts';
 import { HookBus } from '../src/core/hooks.ts';
+import { costOf } from '../src/core/util.ts';
 import type { AgentEvent } from '../src/core/types.ts';
 
 test('schema builder + validator', () => {
@@ -178,4 +179,14 @@ test('max turns and structured output enforcement', async () => {
   const loop = new ScriptedProvider([{ toolCalls: [{ name: 'ls', input: {} }] }], { onExhausted: 'repeat-last' });
   const r2 = await runAgent({ provider: loop, model: 't', env: new MemoryEnvironment({ x: '1' }), tools: fsTools(), maxTurns: 3 }, 'q');
   assert.equal(r2.status, 'max_turns');
+});
+
+test('costOf prices by exact id, then longest prefix, with tiered long-prompt pricing', () => {
+  const u = { inputTokens: 1_000_000, outputTokens: 1_000_000 };
+  assert.equal(costOf('claude-opus-5', u), 30);
+  assert.equal(costOf('claude-opus-5-5', u), 24, 'Opus 5.5 must not fall through to Opus 5 pricing');
+  assert.equal(costOf('claude-opus-5-5-preview', u), 24, 'longest prefix wins');
+  assert.equal(costOf('claude-haiku-5-5', { inputTokens: 50_000, outputTokens: 0 }), 0.005);
+  assert.equal(costOf('claude-haiku-5-5', { inputTokens: 200_000, outputTokens: 0 }), 0.1, 'prompts over 100K tokens cost 5x');
+  assert.equal(costOf('unknown-model', u), 0);
 });

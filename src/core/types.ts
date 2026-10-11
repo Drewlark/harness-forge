@@ -658,6 +658,8 @@ export interface ModelPricing {
   output: number;
   cacheRead?: number;
   cacheWrite?: number;
+  /** Tiered pricing: every rate is multiplied by `multiplier` when a call's prompt exceeds `aboveTokens`. */
+  longPrompt?: { aboveTokens: number; multiplier: number };
 }
 
 export type RunStatus =

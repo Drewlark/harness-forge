@@ -70,7 +70,7 @@ Add `verifiers` to the spec: `{name, command}` (tests, typecheck, build, a repro
 ```json
 {
   "name": "routes-async", "blueprint": "autonomous-coding",
-  "model": { "provider": "anthropic", "model": "claude-opus-5", "effort": "high" },
+  "model": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "high" },
   "environment": { "kind": "auto", "cwd": ".", "network": "none" },
   "tools": { "preset": "coding", "add": ["notes"], "remove": ["bash_background"] },
   "prompts": ["autonomous-framing", "anti-reward-hacking"],
