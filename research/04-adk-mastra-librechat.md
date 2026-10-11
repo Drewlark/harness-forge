@@ -781,19 +781,19 @@ The recommendations are grouped by layer. Each one cites the failures above that
 **Google ADK**
 - Source: https://github.com/google/adk-python (v2.9.0; `flows/llm_flows/base_llm_flow.py`, `agents/run_config.py`, `apps/_configs.py`, `plugins/base_plugin.py`, `tools/bash_tool.py`, `environment/_base_environment.py`, `evaluation/`), CHANGELOG.md
 - Blogs: https://developers.googleblog.com/why-we-built-adk-20/ ; https://developers.googleblog.com/architecting-efficient-context-aware-multi-agent-framework-for-production/ ; https://developers.googleblog.com/announcing-adk-go-20/
-- Issues: #147, #752, #969, #1733, #2425, #2433, #2615, #3343, #3413, #3470, #3487, #3705, #3716, #3940, #4000, #4249, #4282, #4387, #4775, #4837, #4910, #5054, #5074, #5358, #5503, #5712, #5872, #6099, #6725; discussion #5581 (all at https://github.com/google/adk-python/issues/N)
+- Issues: #147, #752, #969, #1733, #2425, #2433, #2615, #3343, #3413, #3470, #3487, #3705, #3716, #3940, #4000, #4249, #4282, #4387, #4775, #4837, #4910, #5054, #5074, #5358, #5503, #5712, #5872, #6099, #6725; discussion #5581 (issue N is at `github.com/google/adk-python/issues/N`)
 - adk-java issues #1390, #1411, #1431
 - Practitioner: https://dev.to/simranshaikh20_50/i-built-a-multi-step-ai-agent-in-one-day-with-google-adk-heres-what-nobody-tells-you-3m2n ; HN comment search via hn.algolia.com (2026-09-11 comment on Vertex-default memory)
 
 **Mastra**
 - Source: https://github.com/mastra-ai/mastra (`packages/core/src/agent/agent.ts`, `loop/workflows/agentic-execution/llm-execution-step.ts`, `loop/workflows/agentic-loop/index.ts`, `harness/index.ts`, `packages/core/package.json`, `packages/core/CHANGELOG.md`)
 - Docs (repo `docs/src/content/en`): `docs/harness/*.mdx`, `docs/agents/processors.mdx`, `reference/processors/processor-interface.mdx`, `reference/agents/generate.mdx`, `docs/memory/*.mdx`, `docs/sandbox/overview.mdx`, `docs/agents/networks.mdx`, `reference/migrations/network-to-supervisor.mdx`
-- Issues: #5470, #6827, #6955, #8732, #9024, #9387, #10092, #11805, #13012, #13381, #14110, #14115, #14503, #15677, #15717, #15734, #16261, #17284, #18481, #20429, #20771, #20818, #21080, #21849, #21897, #21907, #22062, #22209, #22532, #22636, #23003, #23231 (https://github.com/mastra-ai/mastra/issues/N)
+- Issues: #5470, #6827, #6955, #8732, #9024, #9387, #10092, #11805, #13012, #13381, #14110, #14115, #14503, #15677, #15717, #15734, #16261, #17284, #18481, #20429, #20771, #20818, #21080, #21849, #21897, #21907, #22062, #22209, #22532, #22636, #23003, #23231 (number N is at `github.com/mastra-ai/mastra/issues/N`)
 - Supply-chain incident: https://www.harness.io/blog/poisoning-the-pipeline-how-the-mastra-ai-ecosystem-was-poisoned-at-the-registry-level
 
 **LibreChat**
 - Source: https://github.com/danny-avila/LibreChat (v0.8.8-rc3; `librechat.example.yaml`, `CONTEXT.md`, `UPGRADING.md`, `api/server/controllers/agents/client.js`, `packages/api/src/mcp/*`, `api/app/clients/prompts/artifacts.js`); https://github.com/danny-avila/agents (`src/run.ts`, `src/hooks/types.ts`, `docs/summarization-behavior.md`, `docs/context-overflow-signatures.md`, `docs/subagent-context.md`)
 - Docs: https://www.librechat.ai/docs/features/agents
-- Issues: #9545, #10569, #10809, #12476, #13131, #13824, #14181, #14249, #14341, #14371, #14795, #14951, #14980, #15217, #15294 (https://github.com/danny-avila/LibreChat/issues/N)
-- Discussions: #7484, #12209, #12883, #13338, #14104, #14219, #14634, #15218, #15515, #15740 (https://github.com/danny-avila/LibreChat/discussions/N)
+- Issues: #9545, #10569, #10809, #12476, #13131, #13824, #14181, #14249, #14341, #14371, #14795, #14951, #14980, #15217, #15294 (number N is at `github.com/danny-avila/LibreChat/issues/N`)
+- Discussions: #7484, #12209, #12883, #13338, #14104, #14219, #14634, #15218, #15515, #15740 (number N is at `github.com/danny-avila/LibreChat/discussions/N`)
 - Code interpreter: https://github.com/ClickHouse/code-interpreter

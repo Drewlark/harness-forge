@@ -1,5 +1,7 @@
 # 06 — Context Engineering & Memory for Agent Harnesses
 
+> **Update 2026-10-11:** Cache-read pricing is no longer a fixed 0.1× of input on every model, and Haiku 5.5 adds a 100K-token price step. See [09-updates-2026-10.md](09-updates-2026-10.md) for what changed and which sections it affects.
+
 *Research date: 2026-09-14. Scope: evidence and mechanisms for managing an agent's context window and long-term memory, turned into component interfaces for a harness toolkit. Sources are mostly primary: vendor docs, engineering blogs, papers, and open-source code. Where a number comes from a secondary source (for example, community analysis of Claude Code internals), the text says so.*
 
 ---
@@ -414,7 +416,7 @@ The older **SDK client-side compaction** (TypeScript/Ruby `toolRunner` `compacti
 - triggers on events, tokens, or an agent-issued condensation request
 - on an event-count trigger it keeps `max_size//2`; on a token trigger it reduces to `max_tokens//2`; on a request it halves the view
 - `hard_context_reset` retries up to 5 times with a 0.8x scaling factor
-- the prompt ([`summarizing_prompt.j2`](https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-sdk/openhands/sdk/context/condenser/prompts/summarizing_prompt.j2)) tracks `USER_CONTEXT`, `TASK_TRACKING` (preserve task IDs), `COMPLETED`, `PENDING`, `CURRENT_STATE`, and for code `CODE_STATE`, `TESTS`, `CHANGES`, `DEPS`, `VERSION_CONTROL_STATUS`
+- the prompt ([`summarizing_system.j2`](https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-sdk/openhands/sdk/context/condenser/prompts/summarizing_system.j2), named `summarizing_prompt.j2` until 2026-09-26,) tracks `USER_CONTEXT`, `TASK_TRACKING` (preserve task IDs), `COMPLETED`, `PENDING`, `CURRENT_STATE`, and for code `CODE_STATE`, `TESTS`, `CHANGES`, `DEPS`, `VERSION_CONTROL_STATUS`
 - the blog reports 54% vs 53% SWE-bench Verified resolution and up to 2x lower per-turn cost
 
 ### 3.5 Anchored or iterative and hierarchical summaries

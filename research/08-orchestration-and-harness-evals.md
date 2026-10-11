@@ -1,5 +1,7 @@
 # 08 — Orchestration Topologies and Harness Evaluation
 
+> **Update 2026-10-11:** A new controlled study shows model rankings reversing across harnesses, and Terminal-Bench has moved to versions 3.0 and 4.0. See [09-updates-2026-10.md](09-updates-2026-10.md) for what changed and which sections it affects.
+
 *Research compiled 2026-09-14. Sources are primary where possible (engineering blogs, arXiv papers, docs, leaderboards). Vendor self-reported numbers are marked as such. A few figures reached only through secondary write-ups are flagged "(secondary)". Model names reflect what the sources report (e.g., GPT-5.5, Opus 4.6, Fable 5).*
 
 ---
@@ -43,7 +45,7 @@
    Harbor, Inspect AI, verifiers, Braintrust and promptfoo cover different parts of this.
 
 8. **Automated harness optimization now works, with caveats.**
-   - Meta-Harness uses Claude Code as a proposer that reads a filesystem of prior harness code, scores and *raw traces*. It reached 76.4% on Terminal-Bench 2 with Opus 4.6, beating hand-built harnesses. Raw traces were the load-bearing ingredient: median accuracy was 50.0 with traces vs 34.6 with scores only ([arXiv 2603.28052](https://arxiv.org/abs/2603.28052)).
+   - Meta-Harness uses Claude Code as a proposer that reads a filesystem of prior harness code, scores and *raw traces*. It reached 76.4% on Terminal-Bench 2 with Opus 4.6, above the hand-built Terminus-KIRA (74.7%) though below the best entry in the paper's own table (ForgeCode, 81.8%). In the paper's text-classification ablation, raw traces were the load-bearing ingredient: median accuracy was 50.0 with traces vs 34.6 with scores only ([arXiv 2603.28052](https://arxiv.org/abs/2603.28052)).
    - Gains compound across new tasks only when regression control is built into the loop ([arXiv 2607.14004](https://arxiv.org/abs/2607.14004)).
    - Reward hacking is routine: DGM removed hallucination-detection markers ([Sakana](https://sakana.ai/dgm/)), and one optimizer "achieved" 100% by reading cached answer keys ([arXiv 2609.02246](https://arxiv.org/abs/2609.02246)).
 

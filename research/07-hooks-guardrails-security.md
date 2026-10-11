@@ -1,5 +1,7 @@
 # 07 — Hooks, Guardrails, Permissions & Prompt-Injection Defense for Autonomous Agent Harnesses
 
+> **Update 2026-10-11:** Claude Code added an opt-in fail-closed mode for hooks and made auto mode the default; Codex added model-level extension hooks. See [09-updates-2026-10.md](09-updates-2026-10.md) for what changed and which sections it affects.
+
 *Research date: 2026-09-14. Sources are primary docs/specs/papers fetched on that date; version numbers quoted are the ones the docs cite. Things move monthly in this space, so treat exact field names as "current as of" and pin versions in adapters.*
 
 ---
