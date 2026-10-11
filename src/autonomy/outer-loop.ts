@@ -69,7 +69,11 @@ export function markdownTaskSource(file: string, env?: Environment): TaskSource 
       }
       const text = await read();
       const lines = text.split('\n');
-      const item = parse(text).find((t) => t.id === task.id);
+      // Titles can repeat (the loop re-adds an identical "Fix: …" item while an objective verifier
+      // keeps failing), so prefer the open line next() handed out, then any open line, then the first match.
+      const line = (task as { line?: number }).line;
+      const same = parse(text).filter((t) => t.id === task.id);
+      const item = same.find((t) => t.status === 'todo' && t.line === line) ?? same.find((t) => t.status === 'todo') ?? same[0];
       if (!item) return;
       const mark = status === 'done' ? 'x' : status === 'parked' ? '~' : ' ';
       const noteText = note ? ` <!-- ${note.replace(/-->/g, '').replace(/\n/g, ' ').slice(0, 300)} -->` : '';

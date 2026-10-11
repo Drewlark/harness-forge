@@ -327,6 +327,27 @@ test('outer loop: markdown tasks, verification, git checkpoints, parking', async
   }
 });
 
+test('outer loop: a repeated identical "Fix:" task is marked on its own open line', async () => {
+  const env = new MemoryEnvironment();
+  await env.writeFile('PLAN.md', '- [x] build it\n');
+  const tasks = markdownTaskSource('PLAN.md', env);
+  let goalRuns = 0;
+  const result = await runOuterLoop({
+    env,
+    tasks,
+    maxEpisodes: 8,
+    goalVerifiers: [customVerifier('suite', async () => ({ pass: ++goalRuns >= 3, feedback: 'tests failing' }))],
+    taskVerifiers: [customVerifier('ok', async () => true)],
+    session: () => ({ provider: new ScriptedProvider([{ text: 'fixed' }]), model: 't', env }),
+    prompt: (ctx) => `Do: ${ctx.task?.title}`,
+  });
+  assert.equal(result.status, 'complete');
+  assert.equal(result.episodes.filter((e) => e.outcome === 'green').length, 2);
+  const plan = await env.readFile('PLAN.md');
+  assert.equal(plan.match(/- \[x\] Fix: suite — tests failing/g)?.length, 2, plan);
+  assert.doesNotMatch(plan, /- \[ \]/);
+});
+
 test('gitCheckpoints commits on session end; diffIntegrityVerifier flags added skips', async () => {
   const dir = tmp();
   try {
