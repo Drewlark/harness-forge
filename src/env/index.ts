@@ -9,7 +9,7 @@
  * strongest backend that actually works on this machine.
  */
 export { MemoryEnvironment, type FakeExec } from './memory.ts';
-export { LocalEnvironment, spawnCapture, type LocalEnvironmentOptions } from './local.ts';
+export { LocalEnvironment, spawnCapture, canSpawnProcesses, type LocalEnvironmentOptions, type ProcessSpawner, type SpawnProcessOptions } from './local.ts';
 export {
   DEFAULT_PROTECTED_PATHS,
   DEFAULT_SENSITIVE_READ_DENY,

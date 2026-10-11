@@ -1,12 +1,14 @@
 /**
  * Shell tools. `bash` for foreground commands; `bash_background` / `bash_output`
  * / `bash_kill` for long-running processes (dev servers, watchers, long builds)
- * so the agent loop is never blocked on them.
+ * so the agent loop is never blocked on them. Both run through the environment,
+ * so OS sandboxes apply to background processes too.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { s } from '../core/schema.ts';
-import type { ExecResult, Tool } from '../core/types.ts';
+import type { ExecResult, SessionHandle, Tool } from '../core/types.ts';
 import { newId, truncateMiddle } from '../core/util.ts';
+import { canSpawnProcesses } from '../env/local.ts';
 import { defineTool, fail, ok } from './define.ts';
 
 export interface BashToolOptions {
@@ -65,9 +67,52 @@ interface BgProc {
   startedAt: number;
 }
 
+const live = new Set<BgProc>();
+let exitHookInstalled = false;
+
 /**
- * Background process tools. Uses the host process table, so only valid with
- * environments whose `cwd` is on the host (local / seatbelt / worktree).
+ * Signal the whole process group, even after the leader exited: `bash -c 'server &'`
+ * leaves the server running in the group. Linux/macOS do not reuse a pid while a
+ * process group with that id still has members.
+ */
+function killGroup(p: BgProc, signal: NodeJS.Signals): void {
+  live.delete(p);
+  try {
+    if (p.proc.pid) process.kill(-p.proc.pid, signal);
+  } catch {
+    p.proc.kill(signal);
+  }
+}
+
+/** Remember a session's process so the end of that session (and, as a last resort, host exit) kills it. */
+function track(entry: BgProc, session: SessionHandle): void {
+  live.add(entry); // kept after the leader exits: other group members may still run
+  if (!exitHookInstalled) {
+    exitHookInstalled = true;
+    process.once('exit', () => {
+      for (const p of [...live]) killGroup(p, 'SIGKILL');
+    });
+  }
+  let mine = session.state.get('bg.procs') as Map<string, BgProc> | undefined;
+  if (!mine) {
+    mine = new Map();
+    session.state.set('bg.procs', mine);
+    const off = session.subscribe((e) => {
+      if (e.type !== 'session.end' || e.sessionId !== session.id) return; // child sessions' events bubble up
+      off();
+      killBackground(session.state);
+    });
+  }
+  mine.set(entry.id, entry);
+}
+
+/**
+ * Background process tools. Commands start through the environment's `spawnProcess`
+ * (env/local.ts): the same shell, OS-sandbox wrapping and base environment variables
+ * as `bash`, in their own process group. Supported where the environment provides it
+ * (local, seatbelt, bwrap, and worktrees over those); memory/docker/remote envs return
+ * an error. Processes still running when the session ends are killed (and, as a last
+ * resort, when the host process exits).
  */
 export function backgroundShellTools(opts: { maxBufferChars?: number } = {}): Tool[] {
   const procs = new Map<string, BgProc>();
@@ -75,27 +120,35 @@ export function backgroundShellTools(opts: { maxBufferChars?: number } = {}): To
 
   const start = defineTool<{ command: string; cwd?: string }>({
     name: 'bash_background',
-    description: 'Start a long-running command (dev server, watcher, long build) in the background. Returns a process id; poll with bash_output and stop with bash_kill.',
-    inputSchema: s.object({ command: s.string(), cwd: s.optional(s.string()) }),
+    description:
+      'Start a long-running command (dev server, watcher, long build) in the background. Returns a process id; poll with bash_output and stop with bash_kill. Runs in the same sandbox as bash; processes still running when the session ends are killed.',
+    inputSchema: s.object({ command: s.string(), cwd: s.optional(s.string('Working directory relative to the workspace root')) }),
     annotations: { destructive: true, openWorld: true },
     async execute({ command, cwd }, ctx) {
-      if (!['local', 'seatbelt', 'worktree'].includes(ctx.env.kind)) return fail(`bash_background is not supported in ${ctx.env.kind} environments`);
+      if (!canSpawnProcesses(ctx.env)) return fail(`bash_background is not supported in ${ctx.env.kind} environments. Run the command with bash (with a timeout) instead.`);
+      let proc: ChildProcess;
+      try {
+        proc = await ctx.env.spawnProcess(command, { cwd });
+      } catch (e) {
+        return fail(`Could not start the background process: ${(e as Error).message}${cwd ? `. Check that cwd "${cwd}" exists in the workspace.` : ''}`);
+      }
       const id = newId('bg');
-      const proc = spawn('/bin/bash', ['-c', command], { cwd: cwd ? ctx.env.resolve(cwd) : ctx.env.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       const entry: BgProc = { id, command, proc, out: '', cursor: 0, exitCode: null, startedAt: Date.now() };
-      const onData = (c: Buffer) => {
-        entry.out += c.toString('utf8');
+      const append = (text: string) => {
+        entry.out += text;
         if (entry.out.length > maxBuf) {
           const drop = entry.out.length - maxBuf;
           entry.out = entry.out.slice(drop);
           entry.cursor = Math.max(0, entry.cursor - drop);
         }
       };
-      proc.stdout?.on('data', onData);
-      proc.stderr?.on('data', onData);
-      proc.on('close', (code) => (entry.exitCode = code ?? -1));
+      proc.stdout?.on('data', (c: Buffer) => append(c.toString('utf8')));
+      proc.stderr?.on('data', (c: Buffer) => append(c.toString('utf8')));
+      // Without a listener, a process error would be an uncaughtException that kills the harness.
+      proc.on('error', (err) => append(`\n[process error: ${err.message}]\n`));
+      proc.on('close', (code, signal) => (entry.exitCode = code ?? (signal ? 128 : -1)));
       procs.set(id, entry);
-      ctx.session.state.set('bg.procs', procs);
+      track(entry, ctx.session);
       return ok(`Started ${id}: ${command}`);
     },
   });
@@ -119,15 +172,12 @@ export function backgroundShellTools(opts: { maxBufferChars?: number } = {}): To
     name: 'bash_kill',
     description: 'Terminate a background process.',
     inputSchema: s.object({ id: s.string() }),
-    async execute({ id }) {
+    async execute({ id }, ctx) {
       const p = procs.get(id);
       if (!p) return fail(`No background process ${id}`);
-      try {
-        if (p.proc.pid) process.kill(-p.proc.pid, 'SIGTERM');
-      } catch {
-        p.proc.kill('SIGTERM');
-      }
+      killGroup(p, 'SIGTERM');
       procs.delete(id);
+      (ctx.session.state.get('bg.procs') as Map<string, BgProc> | undefined)?.delete(id);
       return ok(`Killed ${id}`);
     },
   });
@@ -135,14 +185,9 @@ export function backgroundShellTools(opts: { maxBufferChars?: number } = {}): To
   return [start, output, kill];
 }
 
-/** Kill all background processes started in a session (call from session.end). */
+/** Kill all background processes started in a session. Runs automatically when that session ends. */
 export function killBackground(state: Map<string, unknown>): void {
   const procs = state.get('bg.procs') as Map<string, BgProc> | undefined;
-  for (const p of procs?.values() ?? []) {
-    try {
-      if (p.proc.pid) process.kill(-p.proc.pid, 'SIGKILL');
-    } catch {
-      /* ignore */
-    }
-  }
+  for (const p of procs?.values() ?? []) killGroup(p, 'SIGKILL');
+  procs?.clear();
 }

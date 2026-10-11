@@ -16,14 +16,16 @@
  *    the model instead of leaving a bare "Operation not permitted" (research/03 §1.4);
  *  - runtime network-policy switching (`setNetworkPolicy`, research/03 §1.7: open
  *    during setup, closed for the agent phase);
- *  - dispose() kills in-flight commands (process groups) so nothing leaks.
+ *  - dispose() kills in-flight commands and background processes (`spawnProcess`,
+ *    sandboxed like exec) by process group so nothing leaks.
  */
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DirEntry, ExecOptions, ExecResult } from '../core/types.ts';
-import { LocalEnvironment, type LocalEnvironmentOptions } from './local.ts';
+import { LocalEnvironment, type LocalEnvironmentOptions, type SpawnProcessOptions } from './local.ts';
 import {
   canonicalPath,
   checkDelete,
@@ -72,6 +74,7 @@ export abstract class SandboxedEnvironment extends LocalEnvironment {
   private ownsTmp: boolean;
   private tmpReady = false;
   private inflight = new Set<AbortController>();
+  private background = new Set<ChildProcess>();
   private disposed = false;
   /** Human name of the backend for describe(), e.g. "macOS Seatbelt sandbox (sandbox-exec)". */
   protected abstract readonly backendLabel: string;
@@ -193,6 +196,16 @@ export abstract class SandboxedEnvironment extends LocalEnvironment {
     }
   }
 
+  /** Background processes run inside the same sandbox, tmp dir and proxy env as exec(); dispose() kills them. */
+  async spawnProcess(command: string, o: SpawnProcessOptions = {}): Promise<ChildProcess> {
+    if (this.disposed) throw new Error(`${this.kind} environment ${this.id} is disposed`);
+    this.ensureTmpDir();
+    await this.ensureProxy();
+    const child = await super.spawnProcess(command, { ...o, env: { ...this.commandEnv(), ...(o.env ?? {}) } });
+    this.background.add(child); // kept after the leader exits: other members of its process group may still run
+    return child;
+  }
+
   /** Append policy explanations to stderr when a command hit the sandbox. */
   protected annotate(r: ExecResult, since: number): ExecResult {
     const hints: string[] = [];
@@ -259,6 +272,14 @@ export abstract class SandboxedEnvironment extends LocalEnvironment {
     this.disposed = true;
     for (const c of this.inflight) c.abort();
     this.inflight.clear();
+    for (const p of this.background) {
+      try {
+        if (p.pid) process.kill(-p.pid, 'SIGKILL');
+      } catch {
+        p.kill('SIGKILL');
+      }
+    }
+    this.background.clear();
     if (this.proxy) await this.proxy.close();
     this.proxy = null;
     if (this.ownsTmp) await fs.promises.rm(this.tmpDir, { recursive: true, force: true });

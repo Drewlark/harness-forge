@@ -5,7 +5,8 @@
  * DockerEnvironment, or confine file ops with `confineToRoot`, when the agent
  * should not be trusted with the whole machine.
  */
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { DirEntry, Environment, ExecOptions, ExecResult, FileStat } from '../core/types.ts';
@@ -26,6 +27,28 @@ export interface LocalEnvironmentOptions {
   wrapCommand?: (command: string, cwd: string) => [string, string[]];
   kind?: string;
   description?: string;
+}
+
+export interface SpawnProcessOptions {
+  /** Working directory relative to the workspace root. */
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+/**
+ * Optional Environment capability (not part of the core port): start a long-running
+ * command the way `exec()` runs it — same shell, sandbox wrapping, base environment
+ * variables and cwd resolution — without waiting for it. The process gets its own
+ * process group, stdin ignored, stdout/stderr piped. Resolves once it has started and
+ * rejects when it cannot start (e.g. ENOENT for a missing cwd). The caller owns the
+ * process: listen for 'error' and kill its group (`process.kill(-pid)`) when done.
+ */
+export interface ProcessSpawner {
+  spawnProcess(command: string, opts?: SpawnProcessOptions): Promise<ChildProcess>;
+}
+
+export function canSpawnProcesses(env: Environment): env is Environment & ProcessSpawner {
+  return typeof (env as Partial<ProcessSpawner>).spawnProcess === 'function';
 }
 
 export function spawnCapture(
@@ -88,7 +111,7 @@ export function spawnCapture(
   });
 }
 
-export class LocalEnvironment implements Environment {
+export class LocalEnvironment implements Environment, ProcessSpawner {
   readonly id = newId('env');
   readonly kind: string;
   readonly cwd: string;
@@ -115,10 +138,14 @@ export class LocalEnvironment implements Environment {
     return abs;
   }
 
+  /** The [file, args] a shell command runs as (OS sandboxes wrap it). */
+  protected commandFor(command: string, cwd: string): [string, string[]] {
+    return this.opts.wrapCommand ? this.opts.wrapCommand(command, cwd) : [this.opts.shell ?? '/bin/bash', ['-c', command]];
+  }
+
   async exec(command: string, o: ExecOptions = {}): Promise<ExecResult> {
     const cwd = o.cwd ? this.resolve(o.cwd) : this.cwd;
-    const shell = this.opts.shell ?? '/bin/bash';
-    const [file, args] = this.opts.wrapCommand ? this.opts.wrapCommand(command, cwd) : [shell, ['-c', command]];
+    const [file, args] = this.commandFor(command, cwd);
     return spawnCapture(file, args, {
       cwd,
       env: { ...(this.opts.env ?? process.env), ...(o.env ?? {}) },
@@ -127,6 +154,14 @@ export class LocalEnvironment implements Environment {
       signal: o.signal,
       maxOutputBytes: o.maxOutputBytes ?? this.opts.maxOutputBytes ?? 2_000_000,
     });
+  }
+
+  async spawnProcess(command: string, o: SpawnProcessOptions = {}): Promise<ChildProcess> {
+    const cwd = o.cwd ? this.resolve(o.cwd) : this.cwd;
+    const [file, args] = this.commandFor(command, cwd);
+    const child = spawn(file, args, { cwd, env: { ...(this.opts.env ?? process.env), ...(o.env ?? {}) } as NodeJS.ProcessEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    await once(child, 'spawn'); // rejects with the spawn error (e.g. ENOENT for a missing cwd)
+    return child;
   }
 
   async readFile(p: string): Promise<string> {

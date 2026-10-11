@@ -10,9 +10,10 @@
  * Semantics:
  *  - `createWorktree(repo, {branch, base, dir})`: `git worktree add -b <branch> <dir> <base>`
  *    (default branch `hforge/wt-<id>`, base HEAD, dir under os.tmpdir()).
- *  - Commands and file ops delegate to an inner environment built by `inner(info)`
- *    (default LocalEnvironment at the worktree). A sandboxed inner env must be able to
- *    write `info.gitDir` (inside the main repo's .git/worktrees/) for git to work.
+ *  - Commands, background processes (`spawnProcess`) and file ops delegate to an inner
+ *    environment built by `inner(info)` (default LocalEnvironment at the worktree).
+ *    A sandboxed inner env must be able to write `info.gitDir` (inside the main
+ *    repo's .git/worktrees/) for git to work.
  *  - `snapshot()` = `git add -A` + commit on the worktree branch (no commit if clean) →
  *    sha. Ignored files are not captured. `restore(sha)` = `reset --hard` + `clean -fd`.
  *  - `fork(label)`: commits WIP first (`forkWip: 'commit'`, default) or ignores it, then
@@ -24,12 +25,13 @@
  *    is never silently discarded.
  * Git runs on the host (not through the inner env), with hooks disabled for commits.
  */
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { DirEntry, Environment, ExecOptions, ExecResult, FileStat } from '../core/types.ts';
 import { newId } from '../core/util.ts';
-import { LocalEnvironment, spawnCapture } from './local.ts';
+import { LocalEnvironment, canSpawnProcesses, spawnCapture, type SpawnProcessOptions } from './local.ts';
 import { canonicalPath } from './policy.ts';
 
 export interface GitIdentity {
@@ -190,6 +192,10 @@ export class WorktreeEnvironment implements Environment {
   // -- delegation ----------------------------------------------------------
   exec(command: string, opts?: ExecOptions): Promise<ExecResult> {
     return this.inner.exec(command, opts);
+  }
+  async spawnProcess(command: string, opts?: SpawnProcessOptions): Promise<ChildProcess> {
+    if (!canSpawnProcesses(this.inner)) throw new Error(`the worktree's ${this.inner.kind} environment does not support background processes`);
+    return this.inner.spawnProcess(command, opts);
   }
   readFile(p: string): Promise<string> {
     return this.inner.readFile(p);
