@@ -192,8 +192,10 @@ setInterval(() => {}, 1000);`,
     const engine = new ClaudeCodeEngine({ bin, killGraceMs: 200 });
     const ac = new AbortController();
     const started = Date.now();
-    const pending = engine.run('x', { cwd: dir, signal: ac.signal });
-    while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 20));
+    const seen: AgentEvent[] = [];
+    const pending = engine.run('x', { cwd: dir, signal: ac.signal, sinks: [(e) => seen.push(e)] });
+    // Abort only after the init line has been parsed, so the session id is known.
+    while (!existsSync(pidFile) || !seen.some((e) => e.type === 'custom' && e.name === 'claude.init')) await new Promise((r) => setTimeout(r, 20));
     ac.abort();
     const aborted = await pending;
     assert.equal(aborted.status, 'aborted');
@@ -367,6 +369,27 @@ test('runCliOuterLoop: one task per episode, harness verification, budget accoun
     assert.equal(result.costUsd, 1);
     assert.match(readFileSync(path.join(dir, 'PLAN.md'), 'utf8'), /- \[x\] make a\.txt\n- \[x\] make b\.txt/);
     assert.ok(custom.some((e) => e.type === 'custom' && e.name === 'episode.start'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runCliOuterLoop: an errored CLI run is never green, and a repeated error opens the circuit', async () => {
+  const dir = tmp();
+  try {
+    writeFileSync(path.join(dir, 'PLAN.md'), '- [ ] t1\n- [ ] t2\n');
+    const env = new LocalEnvironment({ cwd: dir });
+    const result = await runCliOuterLoop({
+      runner: async () => fakeResult({ status: 'error', reason: 'failed to start claude: ENOENT', usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, modelCalls: 0, toolCalls: 0 } }),
+      env,
+      tasks: markdownTaskSource('PLAN.md', env),
+      prompt: () => 'go',
+      taskVerifiers: [commandVerifier({ name: 'always', command: 'true' })],
+    });
+    assert.equal(result.status, 'circuit_open');
+    assert.deepEqual(result.episodes.map((e) => e.outcome), ['red', 'red']);
+    assert.match(result.reason ?? '', /same error: failed to start claude/);
+    assert.match(readFileSync(path.join(dir, 'PLAN.md'), 'utf8'), /- \[ \] t1/, 'no task was marked done');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

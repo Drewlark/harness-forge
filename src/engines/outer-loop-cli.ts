@@ -80,9 +80,10 @@ export async function runCliOuterLoop(opts: CliOuterLoopOptions): Promise<OuterL
       } catch {}
     }
   };
-  const finish = (status: OuterLoopStatus): OuterLoopResult => {
-    emit('outer-loop.end', { status, episodes: episodes.length, costUsd: pool.costUsd });
-    return { status, episodes, costUsd: pool.costUsd, durationMs: Date.now() - started };
+  let lastError: string | undefined;
+  const finish = (status: OuterLoopStatus, reason?: string): OuterLoopResult => {
+    emit('outer-loop.end', { status, reason, episodes: episodes.length, costUsd: pool.costUsd });
+    return { status, ...(reason ? { reason } : {}), episodes, costUsd: pool.costUsd, durationMs: Date.now() - started };
   };
   const push = async (record: EpisodeRecord) => {
     episodes.push(record);
@@ -155,8 +156,10 @@ export async function runCliOuterLoop(opts: CliOuterLoopOptions): Promise<OuterL
     const verifiers = task ? opts.taskVerifiers : opts.goalVerifiers;
     const verification = verifiers?.length ? await runVerifiers(verifiers, { env, finalText: result.finalText, meta: { task, episode } }, 'all') : [];
     const failed = verification.filter((v) => !v.pass);
-    // The agent's own "completed" only counts when there is nothing to verify with.
-    const green = failed.length === 0 && (verifiers?.length ? true : result.status === 'completed');
+    // The agent's own "completed" only counts when there is nothing to verify with, and an
+    // episode whose CLI run errored or was aborted is never green, however weak the verifiers.
+    const sessionFailed = result.status === 'error' || result.status === 'aborted';
+    const green = !sessionFailed && failed.length === 0 && (verifiers?.length ? true : result.status === 'completed');
     if (green) {
       const sha = git?.commit ? await gitCommitAll(env, `episode ${episode}: ${task?.title ?? 'objective'} (verified)`) : null;
       if (sha) lastGreen = sha;
@@ -168,13 +171,18 @@ export async function runCliOuterLoop(opts: CliOuterLoopOptions): Promise<OuterL
       continue;
     }
     consecutiveFailures++;
-    const note = failed.map((f) => `${f.name}: ${f.feedback}`).join('\n\n') || `agent ended with status ${result.status}: ${result.reason ?? ''}`;
+    const statusNote = `agent ended with status ${result.status}: ${result.reason ?? ''}`;
+    const note = [sessionFailed ? statusNote : '', ...failed.map((f) => `${f.name}: ${f.feedback}`)].filter(Boolean).join('\n\n') || statusNote;
     findings.set(key, `Previous attempt did not pass verification:\n${note}`);
     if (git?.commit) await gitCommitAll(env, `episode ${episode}: ${task?.title ?? 'objective'} (wip, unverified)`);
     if (task && task.attempts + 1 >= parkAfter) {
       await opts.tasks!.update(task, 'parked', `parked after ${task.attempts + 1} attempts: ${note.split('\n')[0].slice(0, 200)}`);
       await push({ episode, task, result, verification, integrity, outcome: 'parked' });
     } else await push({ episode, task, result, verification, integrity, outcome: 'red' });
+    // The same error twice in a row (bad credentials, CLI missing, provider outage) will not fix itself.
+    const error = result.status === 'error' ? result.reason ?? result.error?.message ?? 'unknown error' : undefined;
+    if (error && error === lastError) return finish('circuit_open', `episodes ${episode - 1} and ${episode} failed with the same error: ${error}`);
+    lastError = error;
   }
   return finish('max_episodes');
 }
