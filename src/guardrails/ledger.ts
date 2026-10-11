@@ -1,12 +1,12 @@
 /**
  * Decision ledger — per-session record of what each guardrail decided for a tool call.
  *
- * Why: the HookBus folds decisions in order and a later `allow` can overwrite an
- * earlier `ask` (only deny/block are sticky). Claude Code's precedence is
- * `deny > defer > ask > allow` and "a hook allow does not override deny/ask rules"
- * (research/07 §2.2, §3.7). Guardrail components write their verdicts here so later
- * guardrails (command hooks mapping a Claude-format `allow`, the action monitor
- * skipping already-denied calls) can respect earlier ones without core changes.
+ * Why: the HookBus folds decisions by severity (deny/block > defer > ask > allow, matching
+ * Claude Code's "a hook allow does not override deny/ask rules", research/07 §2.2, §3.7),
+ * but a hook only sees the folded result, not which guardrail produced it or why.
+ * Guardrail components write their verdicts here so later guardrails (command hooks
+ * mapping a Claude-format `allow`, the action monitor skipping already-denied calls) can
+ * take earlier ones into account.
  * Bounded to the most recent 500 calls per session.
  */
 import type { SessionHandle } from '../core/types.ts';
