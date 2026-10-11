@@ -5,6 +5,12 @@
  * that splits on control operators while skipping reserved words, `for`/`case` headers,
  * function definitions and subshell parens (recorded as `subshell`).
  *
+ * Substitutions are collected wherever the shell runs them, not only at word level: inside
+ * `${…}` (incl. `<()` when unquoted), `$((…))`/`((…))`/`$[…]` arithmetic, array assignments,
+ * case patterns and `[[ … ]]`. `$((` counts as arithmetic only when closed by `))` (bash's
+ * rule), so `$((cmd) )` is a command substitution. Inside these bodies quotes are not
+ * honored, which errs toward extracting more commands.
+ *
  * Deliberately a best-effort recognizer, not a full POSIX grammar: anything it cannot
  * balance (unterminated quotes/substitutions, stray parens, unterminated case) is reported
  * in `errors`, which callers treat as "unparseable → never auto-allow" (research/07 §4.4).
@@ -99,10 +105,87 @@ function scanBraces(src: string, i: number): number {
       const e = skipDouble(src, i + 1);
       if (e < 0) return -1;
       i = e;
+    } else if (c === '$' && src[i + 1] === '(') {
+      const e = scanParens(src, i + 2);
+      if (e < 0) return -1;
+      i = e;
+    } else if (c === '`') {
+      const e = findBacktickEnd(src, i + 1);
+      if (e < 0) return -1;
+      i = e;
     } else if (c === '{') depth++;
     else if (c === '}' && --depth === 0) return i;
   }
   return -1;
+}
+
+/**
+ * For `((` / `$((` whose body starts at `i`: index of the `)` closing the body when it is
+ * immediately followed by a second `)` (arithmetic), else -1 — bash's rule, so `$((a) )`
+ * and `((a); (b))` are a command substitution / subshells, not arithmetic.
+ */
+function arithmeticEnd(src: string, i: number, limit = src.length): number {
+  const e = scanParens(src, i, limit);
+  return e >= 0 && e + 1 < limit && src[e + 1] === ')' ? e : -1;
+}
+
+const MAX_ARITH_NESTING = 8;
+const unescapeBackticks = (body: string) => body.replace(/\\([`$\\])/g, '$1');
+
+/**
+ * Command substitutions nested in the body of a `${…}` expansion, `$((…))`/`((…))`/`$[…]`
+ * arithmetic, an array assignment or an unquoted heredoc — places where the shell runs
+ * `$()`/backticks (and, when `procSubs`, `<()`/`>()`) although the text is not a command.
+ * Quotes are deliberately not honored (inside `"${x:-'…'}"` they are literal), so this errs
+ * toward finding more commands; anything unterminated is reported in `errors`.
+ */
+export function nestedSubstitutions(text: string, errors: string[], procSubs = false): ShellWord['subs'] {
+  const subs: ShellWord['subs'] = [];
+  const scan = (from: number, to: number, proc: boolean, depth: number): boolean => {
+    for (let i = from; i < to; i++) {
+      const c = text[i];
+      if (c === '\\') i++;
+      else if (c === '$' && text[i + 1] === '(') {
+        const a = text[i + 2] === '(' ? arithmeticEnd(text, i + 3, to) : -1;
+        if (a >= 0) {
+          // Bounded so adversarial `$(($((…` input stays linear (and off the stack limit).
+          if (depth >= MAX_ARITH_NESTING) {
+            errors.push(`arithmetic nested deeper than ${MAX_ARITH_NESTING} levels`);
+            return false;
+          }
+          if (!scan(i + 3, a, false, depth + 1)) return false;
+          i = a + 1;
+          continue;
+        }
+        const e = scanParens(text, i + 2, to);
+        if (e < 0) {
+          errors.push('unterminated $( substitution');
+          return false;
+        }
+        subs.push({ kind: '$()', body: text.slice(i + 2, e) });
+        i = e;
+      } else if (c === '`') {
+        const e = findBacktickEnd(text, i + 1);
+        if (e < 0 || e >= to) {
+          errors.push('unterminated backtick');
+          return false;
+        }
+        subs.push({ kind: '``', body: unescapeBackticks(text.slice(i + 1, e)) });
+        i = e;
+      } else if (proc && (c === '<' || c === '>') && text[i + 1] === '(') {
+        const e = scanParens(text, i + 2, to);
+        if (e < 0) {
+          errors.push('unterminated process substitution');
+          return false;
+        }
+        subs.push({ kind: c === '<' ? '<()' : '>()', body: text.slice(i + 2, e) });
+        i = e;
+      }
+    }
+    return true;
+  };
+  scan(0, text.length, procSubs, 0);
+  return subs;
 }
 
 const ANSI_C: Record<string, string> = { n: '\n', t: '\t', r: '\r', '\\': '\\', "'": "'", '"': '"', a: '\x07', b: '\b', e: '\x1b', f: '\f', v: '\v', '0': '\0' };
@@ -115,15 +198,14 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
   const dollar = (j: number, inDouble: boolean): number => {
     // returns new index after handling `$…` at j, appending to value
     if (src[j + 1] === '(' && src[j + 2] === '(') {
-      const e = scanParens(src, j + 2);
-      if (e < 0) {
-        errors.push('unterminated $(( arithmetic');
-        w.value += src.slice(j);
-        return n;
+      const e = arithmeticEnd(src, j + 3);
+      if (e >= 0) {
+        w.expansion = true;
+        w.subs.push(...nestedSubstitutions(src.slice(j + 3, e), errors));
+        w.value += src.slice(j, e + 2);
+        return e + 2;
       }
-      w.expansion = true;
-      w.value += src.slice(j, e + 1);
-      return e + 1;
+      // not `))`-terminated: a `$( (…) … )` command substitution, handled below
     }
     if (src[j + 1] === '(') {
       const e = scanParens(src, j + 2);
@@ -144,6 +226,7 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
         return n;
       }
       w.expansion = true;
+      w.subs.push(...nestedSubstitutions(src.slice(j + 2, e), errors, !inDouble));
       w.value += src.slice(j, e + 1);
       return e + 1;
     }
@@ -159,20 +242,21 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
 
   while (i < n) {
     const c = src[i];
-    if (stops.includes(c)) {
-      if (!inTest && i === start && (c === '<' || c === '>') && src[i + 1] === '(') {
-        const e = scanParens(src, i + 2);
-        if (e < 0) {
-          errors.push('unterminated process substitution');
-          w.value += src.slice(i);
-          i = n;
-          break;
-        }
-        w.subs.push({ kind: c === '<' ? '<()' : '>()', body: src.slice(i + 2, e) });
-        w.value += src.slice(i, e + 1);
-        i = e + 1;
-        continue;
+    // Process substitution; inside `[[ … ]]` (where `<`/`>` do not split words) it may sit mid-word.
+    if ((c === '<' || c === '>') && src[i + 1] === '(' && (inTest || i === start)) {
+      const e = scanParens(src, i + 2);
+      if (e < 0) {
+        errors.push('unterminated process substitution');
+        w.value += src.slice(i);
+        i = n;
+        break;
       }
+      w.subs.push({ kind: c === '<' ? '<()' : '>()', body: src.slice(i + 2, e) });
+      w.value += src.slice(i, e + 1);
+      i = e + 1;
+      continue;
+    }
+    if (stops.includes(c)) {
       if (!inTest && c === '(' && /^[A-Za-z_][A-Za-z0-9_]*\+?=$/.test(w.value)) {
         const e = scanParens(src, i + 1);
         if (e < 0) {
@@ -180,6 +264,7 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
           i = n;
           break;
         }
+        w.subs.push(...nestedSubstitutions(src.slice(i + 1, e), errors, true));
         w.value += src.slice(i, e + 1);
         i = e + 1;
         continue;
@@ -256,7 +341,7 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
             j = n;
             break;
           }
-          w.subs.push({ kind: '``', body: src.slice(j + 1, e).replace(/\\([`$\\])/g, '$1') });
+          w.subs.push({ kind: '``', body: unescapeBackticks(src.slice(j + 1, e)) });
           w.value += src.slice(j, e + 1);
           j = e + 1;
           continue;
@@ -280,7 +365,7 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
         i = n;
         break;
       }
-      w.subs.push({ kind: '``', body: src.slice(i + 1, e).replace(/\\([`$\\])/g, '$1') });
+      w.subs.push({ kind: '``', body: unescapeBackticks(src.slice(i + 1, e)) });
       w.value += src.slice(i, e + 1);
       i = e + 1;
       continue;
@@ -334,10 +419,11 @@ export function tokenize(src: string, errors: string[]): Tok[] {
     if (!inTest) {
       if (c === '(' && src[i + 1] === '(' && atCommandStart()) {
         // Arithmetic commands are short; bound the scan so pathological `((((…` input stays linear.
-        const e = scanParens(src, i + 1, Math.min(src.length, i + 1024));
-        if (e > 0 && src[e - 1] === ')') {
-          toks.push({ k: 'word', w: { value: src.slice(i, e + 1), raw: src.slice(i, e + 1), quoted: false, expansion: true, glob: false, subs: [] } });
-          i = e + 1;
+        const e = arithmeticEnd(src, i + 2, Math.min(src.length, i + 1024));
+        if (e > 0) {
+          const subs = nestedSubstitutions(src.slice(i + 2, e), errors);
+          toks.push({ k: 'word', w: { value: src.slice(i, e + 2), raw: src.slice(i, e + 2), quoted: false, expansion: true, glob: false, subs } });
+          i = e + 2;
           continue;
         }
       }
@@ -481,7 +567,11 @@ export function parse(toks: Tok[], errors: string[]): RawCommand[] {
     const w = tok.w;
     const c = cur as RawCommand | null;
     if (!c || (c.words.length === 0 && !c.header)) {
-      if (caseDepth > 0 && casePattern && !(w.value === 'esac' && !w.quoted)) continue;
+      if (caseDepth > 0 && casePattern && !(w.value === 'esac' && !w.quoted)) {
+        // Patterns are expanded, so their substitutions run: keep them as a header-only command.
+        if (w.subs.length) out.push({ ...fresh(), header: true, words: [w] });
+        continue;
+      }
       if (!w.quoted) {
         if (w.value === 'case') {
           caseDepth++;
@@ -526,20 +616,5 @@ export function parse(toks: Tok[], errors: string[]): RawCommand[] {
 
 /** `$()` and backtick bodies inside an unquoted heredoc (which the shell expands). */
 export function extractSubstitutionBodies(text: string): string[] {
-  const bodies: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '\\') i++;
-    else if (text[i] === '$' && text[i + 1] === '(' && text[i + 2] !== '(') {
-      const e = scanParens(text, i + 2);
-      if (e < 0) break;
-      bodies.push(text.slice(i + 2, e));
-      i = e;
-    } else if (text[i] === '`') {
-      const e = findBacktickEnd(text, i + 1);
-      if (e < 0) break;
-      bodies.push(text.slice(i + 1, e));
-      i = e;
-    }
-  }
-  return bodies;
+  return nestedSubstitutions(text, []).map((s) => s.body);
 }

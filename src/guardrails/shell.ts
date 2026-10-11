@@ -7,7 +7,8 @@
  * into `$()`, strips wrappers; Codex execpolicy matches token arrays; Factory
  * resolves the real program so wrappers and quoting can't bypass its blocklist).
  * §4.4 lists the pipeline implemented here: parse (unparseable → never allow),
- * split compounds, descend into `$()`/backticks/`<()`/`bash -c`/`eval`/`xargs`/
+ * split compounds, descend into `$()`/backticks/`<()` (also when nested in `${…}`,
+ * arithmetic, array assignments or case patterns)/`bash -c`/`eval`/`xargs`/
  * `find -exec`/sudo, strip wrappers, run a critical-path removal breaker
  * (Claude Agent SDK: `rm` of `/`, top-level dirs, `$HOME`, cwd and parents, globs
  * under shell vars can never be approved), then emit risk labels.
@@ -98,7 +99,7 @@ export interface SimpleCommand {
   pipeIndex: number;
   /** Runs inside `( … )`; a `cd` here does not affect later commands. */
   subshell: boolean;
-  /** Commands nested in this command's `$()`, backticks and process substitutions (flattened). */
+  /** Commands nested in this command's `$()`, backticks and process substitutions, including those inside `${…}` and arithmetic (flattened). */
   substitutions: SimpleCommand[];
   /** Commands this command executes itself: `bash -c`, eval, sudo, xargs, find -exec (flattened). */
   inner: SimpleCommand[];
