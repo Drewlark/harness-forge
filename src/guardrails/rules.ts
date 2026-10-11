@@ -20,9 +20,11 @@
  * Decisions: allow | ask | deny | forbid. `forbid` is emitted as a policy-tier `deny`
  * with a "[forbidden]" reason. It is non-overridable *because* the HookBus makes a
  * policy-tier deny sticky: no later hook, permission resolver or mode can loosen it.
- * `ask`, by contrast, CAN currently be overwritten by a later hook returning `allow`
- * (bus folding is last-writer-wins for non-terminal decisions); guardrail components
- * consult the decision ledger to avoid that, and a core lattice fold is requested.
+ * `ask` cannot be loosened either: the HookBus folds decisions by severity
+ * (deny/block > defer > ask > allow), so a later hook returning `allow` leaves an `ask`
+ * in place. The decision ledger is still used to share verdicts between guardrails
+ * (e.g. an earlier hook approval lifts a non-explicit `ask`; an earlier ask keeps this
+ * hook from emitting an explicit `allow`).
  *
  * Modes (session.state `guardrails.permissionMode`, see setPermissionMode):
  *  default      rules as written; unmatched calls → defaultDecision
