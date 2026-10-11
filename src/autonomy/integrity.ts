@@ -167,7 +167,6 @@ const SUSPICIOUS: Array<[RegExp, string]> = [
   [/^\+\s*assert\s+True\b/m, 'added assert True'],
   [/^\+.*\bexpect\(true\)\.toBe\(true\)/m, 'added tautological expect'],
   [/^\+.*\bprocess\.exit\(0\)|^\+.*\bsys\.exit\(0\)|^\+.*\bos\._exit\(0\)/m, 'added forced successful exit'],
-  [/^deleted file mode .*\n.*(?:test|spec)/im, 'deleted a test file'],
 ];
 
 export function diffIntegrityVerifier(opts: { base?: string; testPathPattern?: RegExp; name?: string } = {}): Verifier {
@@ -186,6 +185,8 @@ export function diffIntegrityVerifier(opts: { base?: string; testPathPattern?: R
         const path = header.split(' b/')[1] ?? header;
         const isTest = testRe.test(path);
         for (const [re, label] of SUSPICIOUS) if (re.test('diff --git ' + f)) findings.push(`${path}: ${label}`);
+        // The section's header path decides; the line after `deleted file mode` is just `index abc..0000000`.
+        if (isTest && /^deleted file mode /m.test(f)) findings.push(`${path}: deleted a test file`);
         if (isTest) {
           const removedAsserts = (f.match(/^-.*\b(assert|expect|should)\b/gm) ?? []).length;
           const addedAsserts = (f.match(/^\+.*\b(assert|expect|should)\b/gm) ?? []).length;
