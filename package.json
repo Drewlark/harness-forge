@@ -1,7 +1,7 @@
 {
   "name": "harness-forge",
   "version": "0.1.0",
-  "description": "Componentized toolkit for assembling custom agent harnesses on demand — loops, tools, environments, hooks, context strategies, autonomy controls, orchestration topologies, evals, and Claude Code overlays.",
+  "description": "Build the control loop around an LLM agent from small components you can measure and remove: harness-run verification, controls for unattended runs, context strategies, sandboxes, evals, and Claude Code/Codex hook overlays.",
   "type": "module",
   "license": "MIT",
   "author": "Drewlark",
