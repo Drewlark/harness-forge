@@ -190,9 +190,9 @@ The full list, with the evidence behind each, is in [`docs/ARCHITECTURE.md`](doc
 This is a v0.1 research project, not production software.
 
 **Verified:**
-- About 300 automated tests run on every push. They use scripted models and in-memory environments, so they are deterministic and need no network.
+- 310 automated tests run on every push. They use scripted models and in-memory environments, so they are deterministic and need no network.
 - In September 2026 the main paths were run against the real Anthropic API (with `claude-opus-5`): a verified single-task fix, a two-episode overnight loop in a Seatbelt sandbox, the model-based designer, a two-harness eval, a generated Claude Code overlay driving real `claude -p`, and the skill used end to end by a fresh Claude Code session. Results and costs are in [`docs/VALIDATION.md`](docs/VALIDATION.md).
-- In October 2026 the code was reviewed for correctness and the documentation was checked against the code. The bugs found, including shell-analysis and sandbox gaps in the guardrails, are fixed and covered by tests; see [`CHANGELOG.md`](CHANGELOG.md).
+- In October 2026 the code was reviewed for correctness and the documentation was checked against the code. The bugs found, including shell-analysis and sandbox gaps in the guardrails, are fixed, each with a test that fails without the fix; see [`CHANGELOG.md`](CHANGELOG.md).
 - All 754 cited URLs in the research were checked: no fabricated citations, and the quantitative claims spot-checked against their sources matched.
 
 **Not verified:**
@@ -200,6 +200,7 @@ This is a v0.1 research project, not production software.
 - The Codex engine and overlay, and the OpenAI-compatible provider, are tested against documented formats and fake clients, not live services.
 - Remote sandboxes (E2B, Daytona, Modal) have an adapter interface but no implementations.
 - Runs lasting hours have not been exercised.
+- Shell command analysis is a best-effort parser, not a security boundary: it does not follow variables, interpreters (`python -c`) or scripts. Use an OS sandbox for untrusted work.
 - The October model updates (Opus 5.5, Sonnet 5.5, Haiku 5.5 request rules and prices) are unit-tested against the documented API rules but have not had a live run.
 
 ## Research

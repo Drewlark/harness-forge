@@ -6,8 +6,18 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Security
 - Shell analysis now finds commands nested inside `${…}` expansions, `$((…))` arithmetic, array assignments, case patterns and `[[ … ]]` process substitutions. Before, commands such as `echo ${x:-$(rm -rf /)}` were classified as read-only and auto-allowed, bypassing forbid and deny rules and the critical-path breaker.
+- `bash_background` runs through the environment, so it is sandboxed like `bash` (it previously spawned `/bin/bash` directly, outside Seatbelt and bwrap). A missing working directory returns a tool error instead of crashing the harness, and background processes are killed when their session ends.
+- `protectedPaths` uses the shell parser's write targets and covers every shell tool. Redirections such as `1>` and `>|`, `install`, `tee` with several flags, `cd` into a protected directory, and removing or moving a directory that contains protected files are now caught.
+- `diffIntegrityVerifier` detects deleted test files; its old pattern could never match real `git diff` output.
+- `globToRegExp` no longer loops forever on an unclosed `{`, and translates globs inside braces. The two implementations, and the copy in the Claude Code hook scripts, now share one translator.
+- Tool calls that a hook answers with `block` are no longer executed, and a policy hook that fails closed on a session, turn or model event now stops the run.
 
 ### Fixed
+- Resuming from a journal that already holds a resumed run uses only the last session, instead of concatenating both and duplicating tool calls. `hforge resume` disposes the harness and sets the exit code.
+- The outer loops (`runOuterLoop` and `runCliOuterLoop`) never count an episode whose session errored as green, and stop when the same error repeats on consecutive episodes. A repeated task title no longer makes the plan update the wrong line.
+- A run whose structured output never validates ends with status `error`, not `completed`.
+- Stop-gate verifiers are cancelled when the session is aborted.
+- The sliding-window context strategy keeps recent tool turns; in tool-heavy runs it used to keep none.
 - The CLI engine's SIGKILL escalation stays armed after the CLI process exits, so a child that ignores SIGTERM is still killed with its process group.
 - Cost accounting uses the longest matching price-table prefix. `claude-opus-5-5` had been priced as Opus 5, and `claude-haiku-5-5` and the Mythos models at $0, which disabled dollar budgets on those models.
 - Older Opus 4 and Sonnet 4 models (4.5 and earlier) get their 200K context window instead of 1M.
