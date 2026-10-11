@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { globToRegExp as translateGlob } from '../tools/search.ts';
 
 export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
@@ -66,9 +67,11 @@ function safeDecode(s: string): string {
 const globCache = new Map<string, RegExp>();
 
 /**
- * Convert a glob to a RegExp over forward-slash relative paths.
- * Supports `**`, `*`, `?`, `[...]`, `{a,b}`. Patterns without a `/` match at
- * any depth (like gitignore), e.g. `*.md` matches `docs/a.md`.
+ * Convert a glob to a RegExp over forward-slash relative paths, gitignore-style.
+ * Patterns without a `/` match at any depth, e.g. `*.md` matches `docs/a.md`; a
+ * leading `/` or `./` anchors at the root; a trailing `/` matches everything below.
+ * The glob syntax itself (`**`, `*`, `?`, `[...]`, `{a,b}`) is tools/search.ts
+ * `globToRegExp`, shared with the glob/grep tools and path guards.
  */
 export function globToRegExp(glob: string): RegExp {
   const cached = globCache.get(glob);
@@ -78,61 +81,7 @@ export function globToRegExp(glob: string): RegExp {
   if (g.startsWith('/')) g = g.slice(1);
   else if (!g.includes('/')) g = `**/${g}`;
   if (g.endsWith('/')) g += '**';
-  let re = '';
-  let inClass = false;
-  let braces = 0;
-  for (let i = 0; i < g.length; i++) {
-    const c = g[i];
-    if (inClass) {
-      re += c === '\\' ? '\\\\' : c;
-      if (c === ']') inClass = false;
-      continue;
-    }
-    switch (c) {
-      case '*':
-        if (g[i + 1] === '*') {
-          const atStart = i === 0 || g[i - 1] === '/';
-          const atEnd = i + 2 === g.length || g[i + 2] === '/';
-          if (atStart && atEnd) {
-            if (i + 2 === g.length) re += '.*';
-            else {
-              re += '(?:.*/)?';
-              i++; // skip the slash after **
-            }
-            i++;
-            break;
-          }
-          re += '[^/]*';
-          i++;
-          break;
-        }
-        re += '[^/]*';
-        break;
-      case '?':
-        re += '[^/]';
-        break;
-      case '[':
-        inClass = true;
-        re += g[i + 1] === '!' ? (i++, '[^') : '[';
-        break;
-      case '{':
-        braces++;
-        re += '(?:';
-        break;
-      case '}':
-        if (braces) {
-          braces--;
-          re += ')';
-        } else re += '\\}';
-        break;
-      case ',':
-        re += braces ? '|' : ',';
-        break;
-      default:
-        re += /[.+^$()|\\]/.test(c) ? `\\${c}` : c;
-    }
-  }
-  const out = new RegExp(`^${re}$`);
+  const out = translateGlob(g);
   globCache.set(glob, out);
   return out;
 }

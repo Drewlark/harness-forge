@@ -11,21 +11,98 @@ import { defineTool, fail, ok } from './define.ts';
 
 const DEFAULT_IGNORES = ['.git', 'node_modules', '.harness', 'dist', 'build', '.venv', '__pycache__', '.next', 'target'];
 
+/** Regex source for the class opening at `g[i] === '['` and the index of its `]`, or null (then `[` is literal). A `]` right after `[` / `[!` is a member. */
+function globClass(g: string, i: number): { src: string; end: number } | null {
+  let j = i + 1;
+  if (g[j] === '!' || g[j] === '^') j++;
+  if (g[j] === ']') j++;
+  const end = g.indexOf(']', j);
+  if (end < 0) return null;
+  let body = g.slice(i + 1, end).replace(/\\/g, '\\\\');
+  if (body.startsWith('!')) body = '^' + body.slice(1);
+  const src = `[${body}]`;
+  try {
+    new RegExp(src); // e.g. `[z-a]` is not a valid range
+  } catch {
+    return null;
+  }
+  return { src, end };
+}
+
+/** Index of the `}` closing the brace group that opens at `g[i] === '{'`, or -1 (then `{` is literal). */
+function braceEnd(g: string, i: number): number {
+  let depth = 0;
+  for (let j = i; j < g.length; j++) {
+    const c = g[j];
+    if (c === '[') j = globClass(g, j)?.end ?? j;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return j;
+  }
+  return -1;
+}
+
+/**
+ * Translate a glob into a RegExp that must match the whole string (no implicit
+ * anchoring rules; see integrations/util.ts for the gitignore-style variant).
+ * `*` and `?` stay within a path segment; `**` spans segments when it is a whole
+ * segment (`**`/`a/**`/`**`/`), elsewhere it acts like `*`. `[abc]`, `[!abc]` and
+ * nested `{a,b}` alternatives (whose items are globs too) are supported. Unclosed
+ * `[` / `{` and stray `}` are literal characters, so any input yields a valid RegExp.
+ */
 export function globToRegExp(glob: string): RegExp {
+  const g = glob;
   let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*';
-        i += glob[i + 2] === '/' ? 2 : 1;
-      } else re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else if (c === '{') {
-      const end = glob.indexOf('}', i);
-      re += '(?:' + glob.slice(i + 1, end).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')';
-      i = end;
-    } else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  let braces = 0;
+  // Segment boundaries for `**`: path separators, and brace/alternative edges inside a group.
+  const startsSegment = (i: number) => i === 0 || g[i - 1] === '/' || (braces > 0 && (g[i - 1] === '{' || g[i - 1] === ','));
+  const endsSegment = (i: number) => i === g.length || g[i] === '/' || (braces > 0 && (g[i] === '}' || g[i] === ','));
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    switch (c) {
+      case '*':
+        if (g[i + 1] === '*' && startsSegment(i) && endsSegment(i + 2)) {
+          if (g[i + 2] === '/') {
+            re += '(?:.*/)?';
+            i += 2;
+          } else {
+            re += '.*';
+            i++;
+          }
+        } else {
+          re += '[^/]*';
+          while (g[i + 1] === '*') i++;
+        }
+        break;
+      case '?':
+        re += '[^/]';
+        break;
+      case '[': {
+        const cls = globClass(g, i);
+        if (cls) {
+          re += cls.src;
+          i = cls.end;
+        } else re += '\\[';
+        break;
+      }
+      case '{':
+        if (braceEnd(g, i) < 0) re += '\\{';
+        else {
+          braces++;
+          re += '(?:';
+        }
+        break;
+      case '}':
+        if (braces) {
+          braces--;
+          re += ')';
+        } else re += '\\}';
+        break;
+      case ',':
+        re += braces ? '|' : ',';
+        break;
+      default:
+        re += /[.+^$()|[\]\\]/.test(c) ? `\\${c}` : c;
+    }
   }
   return new RegExp('^' + re + '$');
 }

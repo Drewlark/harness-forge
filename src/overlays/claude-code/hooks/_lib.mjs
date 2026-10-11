@@ -383,22 +383,88 @@ export function countToolUses(input) {
 // Heuristics ported from src/autonomy (kept standalone on purpose)
 // ---------------------------------------------------------------------------
 
-/** Port of src/tools/search.ts globToRegExp. */
+function globClass(g, i) {
+  let j = i + 1;
+  if (g[j] === '!' || g[j] === '^') j++;
+  if (g[j] === ']') j++;
+  const end = g.indexOf(']', j);
+  if (end < 0) return null;
+  let body = g.slice(i + 1, end).replace(/\\/g, '\\\\');
+  if (body.startsWith('!')) body = '^' + body.slice(1);
+  const src = `[${body}]`;
+  try {
+    new RegExp(src);
+  } catch {
+    return null;
+  }
+  return { src, end };
+}
+
+function braceEnd(g, i) {
+  let depth = 0;
+  for (let j = i; j < g.length; j++) {
+    const c = g[j];
+    if (c === '[') j = globClass(g, j)?.end ?? j;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return j;
+  }
+  return -1;
+}
+
+/** Port of src/tools/search.ts globToRegExp (whole-string match; unclosed `[`/`{` are literal). */
 export function globToRegExp(glob) {
+  const g = glob;
   let re = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        re += glob[i + 2] === '/' ? '(?:.*/)?' : '.*';
-        i += glob[i + 2] === '/' ? 2 : 1;
-      } else re += '[^/]*';
-    } else if (c === '?') re += '[^/]';
-    else if (c === '{') {
-      const end = glob.indexOf('}', i);
-      re += '(?:' + glob.slice(i + 1, end).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')';
-      i = end;
-    } else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  let braces = 0;
+  const startsSegment = (i) => i === 0 || g[i - 1] === '/' || (braces > 0 && (g[i - 1] === '{' || g[i - 1] === ','));
+  const endsSegment = (i) => i === g.length || g[i] === '/' || (braces > 0 && (g[i] === '}' || g[i] === ','));
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    switch (c) {
+      case '*':
+        if (g[i + 1] === '*' && startsSegment(i) && endsSegment(i + 2)) {
+          if (g[i + 2] === '/') {
+            re += '(?:.*/)?';
+            i += 2;
+          } else {
+            re += '.*';
+            i++;
+          }
+        } else {
+          re += '[^/]*';
+          while (g[i + 1] === '*') i++;
+        }
+        break;
+      case '?':
+        re += '[^/]';
+        break;
+      case '[': {
+        const cls = globClass(g, i);
+        if (cls) {
+          re += cls.src;
+          i = cls.end;
+        } else re += '\\[';
+        break;
+      }
+      case '{':
+        if (braceEnd(g, i) < 0) re += '\\{';
+        else {
+          braces++;
+          re += '(?:';
+        }
+        break;
+      case '}':
+        if (braces) {
+          braces--;
+          re += ')';
+        } else re += '\\}';
+        break;
+      case ',':
+        re += braces ? '|' : ',';
+        break;
+      default:
+        re += /[.+^$()|[\]\\]/.test(c) ? `\\${c}` : c;
+    }
   }
   return new RegExp('^' + re + '$');
 }

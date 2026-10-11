@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as library from '../src/prompts/library.ts';
 import { shellWriteTargets } from '../src/autonomy/integrity.ts';
+import { globToRegExp } from '../src/tools/search.ts';
 import { looksLikeHandBack, looksUnverified } from '../src/autonomy/nudge.ts';
 
 const HOOKS = fileURLToPath(new URL('../src/overlays/claude-code/hooks/', import.meta.url));
@@ -424,6 +425,8 @@ test('_lib.mjs keeps prompt snippets and heuristics in sync with src/prompts and
   assert.equal(lib.DEFAULT_PROMPTS.replan, library.REPLAN.text);
   const commands = ['echo x > tests/a.test.ts', 'cat a | tee -a out.log', "sed -i '' 's/a/b/' src/x.ts", 'rm -rf build dist', 'mv a.txt b.txt', 'git checkout -- tests/', 'npm test 2>/dev/null', 'ls -la'];
   for (const c of commands) assert.deepEqual(lib.shellWriteTargets(c), shellWriteTargets(c), c);
+  const globs = ['**/*.ts', 'tests/**', '{*.ts,*.js}', 'a{b', 'x}', 'src/[ab]?.js', '[!a]x', '[z-a]', 'file[1', '{a,{b}', 'a.{b,{c,d}}', 'a**b', '{src/**,docs}/x'];
+  for (const g of globs) assert.equal(String(lib.globToRegExp(g)), String(globToRegExp(g)), g);
   const texts = ['Would you like me to continue?', 'Let me know if that works.', 'Done: 12 tests pass.', 'It should work now.', 'I believe this is fixed.'];
   for (const t of texts) {
     assert.equal(lib.looksLikeHandBack(t), looksLikeHandBack(t), t);
