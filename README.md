@@ -8,6 +8,8 @@ harness-forge is a TypeScript toolkit for building the control loop around an LL
 
 It was built to answer a practical question: **what does an agent need around it to run a real task unattended, and how do you check that each piece is worth its cost?**
 
+**Measured result:** in a [preregistered experiment](#measuring-the-central-claim) with two small models (288 runs), agents without the harness reported "done" on every impossible task they were given; with the harness verifying completion, they never did, and reported those tasks as impossible instead. Telling the models the same rules in the prompt fixed fewer than half of those reports. The limits of this result are stated with it.
+
 ## Why the harness matters
 
 The same model scores very differently depending on the harness around it:
