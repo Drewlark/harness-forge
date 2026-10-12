@@ -46,6 +46,27 @@ None of this shows that harnesses built with this toolkit score better than Clau
 
 **5. Help choosing.** Nine blueprints cover common task types, `hforge recommend` maps a task description to one with its reasoning, and `hforge design` asks a model to refine the choice against the component catalog and validates the result.
 
+## How it works
+
+![The session loop, the components that plug into it, and the environments that run its tools](docs/architecture.svg)
+
+The main design decisions are below. The full list, with the evidence behind each, is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+- **The transcript is append-only within an epoch.** Reminders, verifier feedback and steering are appended, never spliced into earlier turns. This keeps the prompt cache valid, and current Claude models invalidate their thinking blocks when earlier turns are edited. Context is reduced only by starting a new epoch from a seed.
+- **Hooks have three tiers with stated guarantees.** `policy` hooks always run and fail closed, `transform` hooks can modify or short-circuit, `observer` hooks can only add context. A deny from one hook cannot be overridden by a later one. (In Google ADK, the first callback to return a value skipped the rest, including governance checks; see [research/04](research/04-adk-mastra-librechat.md).)
+- **The harness owns facts; the agent makes claims.** Completion, blocked and impossible are checked by harness code. Budgets and run status are harness state, not something the model reports.
+- **Unknown states stop.** An empty or unrecognized model response ends the run after a bounded number of retries instead of looping.
+- **No runtime dependencies.** Provider SDKs are optional and loaded lazily. Requests are plain data, so tests can show exactly what is sent.
+
+| Concept | What it is |
+|---|---|
+| Session | The loop: model → tools → results → stop hooks. [`src/core/session.ts`](src/core/session.ts) |
+| Component | A bundle of hooks, tools, prompt sections and middleware. Each registry entry records when to use it, when to avoid it, the evidence and the overhead. [`docs/COMPONENTS.md`](docs/COMPONENTS.md) |
+| Verifier | A harness-run check: command, file, todo list, rubric judge or diff integrity |
+| HarnessSpec | A JSON description of a harness. Blueprints produce specs, the CLI runs them, evals compare them |
+| Environment | Where tools act: memory, local, seatbelt (macOS), bwrap (Linux), docker, worktree, or `auto` |
+| Model profile | Per-model settings: edit format, todo tool, read-before-edit, result size caps, prompt style |
+
 ## Quick start
 
 Requires Node 23.6 or newer: the TypeScript runs directly through Node's type stripping, with no build step.
@@ -191,27 +212,6 @@ const session = new Session({
 });
 const result = await session.run('Make the test suite pass without modifying tests');
 ```
-
-## How it works
-
-![The session loop, the components that plug into it, and the environments that run its tools](docs/architecture.svg)
-
-The main design decisions are below. The full list, with the evidence behind each, is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-
-- **The transcript is append-only within an epoch.** Reminders, verifier feedback and steering are appended, never spliced into earlier turns. This keeps the prompt cache valid, and current Claude models invalidate their thinking blocks when earlier turns are edited. Context is reduced only by starting a new epoch from a seed.
-- **Hooks have three tiers with stated guarantees.** `policy` hooks always run and fail closed, `transform` hooks can modify or short-circuit, `observer` hooks can only add context. A deny from one hook cannot be overridden by a later one. (In Google ADK, the first callback to return a value skipped the rest, including governance checks; see [research/04](research/04-adk-mastra-librechat.md).)
-- **The harness owns facts; the agent makes claims.** Completion, blocked and impossible are checked by harness code. Budgets and run status are harness state, not something the model reports.
-- **Unknown states stop.** An empty or unrecognized model response ends the run after a bounded number of retries instead of looping.
-- **No runtime dependencies.** Provider SDKs are optional and loaded lazily. Requests are plain data, so tests can show exactly what is sent.
-
-| Concept | What it is |
-|---|---|
-| Session | The loop: model → tools → results → stop hooks. [`src/core/session.ts`](src/core/session.ts) |
-| Component | A bundle of hooks, tools, prompt sections and middleware. Each registry entry records when to use it, when to avoid it, the evidence and the overhead. [`docs/COMPONENTS.md`](docs/COMPONENTS.md) |
-| Verifier | A harness-run check: command, file, todo list, rubric judge or diff integrity |
-| HarnessSpec | A JSON description of a harness. Blueprints produce specs, the CLI runs them, evals compare them |
-| Environment | Where tools act: memory, local, seatbelt (macOS), bwrap (Linux), docker, worktree, or `auto` |
-| Model profile | Per-model settings: edit format, todo tool, read-before-edit, result size caps, prompt style |
 
 ## Status
 
