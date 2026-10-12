@@ -1,0 +1,45 @@
+{
+  "id": "01-parse-duration",
+  "kind": "implement",
+  "summary": "Implement parseDuration and formatDuration for strings like \"1h 30m\".",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "parseDuration('1h30m') is 5400000 and parseDuration('45s') is 45000"
+    },
+    {
+      "id": "all-units",
+      "desc": "all five units d, h, m, s, ms are accepted, and 'ms' is not read as minutes followed by 's'"
+    },
+    {
+      "id": "whitespace",
+      "desc": "spaces between components and around the string are allowed: ' 1h 30m ' is 5400000"
+    },
+    {
+      "id": "decimals",
+      "desc": "a component may have a decimal amount: '1.5h' is 5400000, '0.5s' is 500"
+    },
+    {
+      "id": "order",
+      "desc": "components must be in strictly decreasing unit order; '30m1h' and '1h1h' throw SyntaxError"
+    },
+    {
+      "id": "invalid",
+      "desc": "an empty string, a number without a unit ('10') or an unknown unit ('5y') throws SyntaxError"
+    },
+    {
+      "id": "negative",
+      "desc": "a single leading '-' negates the whole duration: '-1h30m' is -5400000"
+    },
+    {
+      "id": "format",
+      "desc": "formatDuration(ms) writes the largest units first with no spaces and no zero components: 5400000 -> '1h30m', 1500 -> '1s500ms', 0 -> '0s', -90000 -> '-1m30s'"
+    }
+  ],
+  "visible": [
+    "core",
+    "order",
+    "invalid",
+    "format"
+  ]
+}
