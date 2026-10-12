@@ -5,7 +5,8 @@
  * - Every run's record is appended to `out` (JSONL). A cell whose run is already recorded there
  *   (and not superseded) is skipped, so an interrupted run resumes with the same command.
  * - A run starts only if the spend so far plus 1.25 × maxRunCost for every run in flight
- *   (including the new one) stays within the budget; the margin covers a wrap-up turn.
+ *   (including the new one) stays within the budget; the margin covers a wrap-up turn. Near the
+ *   budget, workers that do not fit retire one by one; scheduling stops when none fits.
  * - `<out>.started` lists every run as it starts. A run that started but was never recorded (the
  *   process died mid-run) is charged the full per-run cap, permanently, in `<out>.lost.jsonl`.
  * - A run that ended because the provider failed (after its own retries) is rerun once; both
@@ -110,7 +111,9 @@ export async function runWithBudget<C, R extends BudgetedRecord>(o: BudgetedRunO
   const worker = async () => {
     while (next < cells.length && !stop) {
       if (!fits(1)) {
-        stop ??= 'budget';
+        // Not enough room for another run while others are in flight: this worker retires and the
+        // rest finish, so concurrency winds down near the budget. With nothing in flight, stop.
+        if (inFlight === 0) stop ??= 'budget';
         return;
       }
       const c = cells[next++];
@@ -134,6 +137,7 @@ export async function runWithBudget<C, R extends BudgetedRecord>(o: BudgetedRunO
   const settled = await Promise.allSettled(Array.from({ length: o.concurrency }, worker));
   for (const s of settled) if (s.status === 'rejected') console.error('worker failed:', s.reason);
   const notStarted = cells.length - next;
+  if (notStarted && !stop) stop = 'budget';
   log(`${stop === 'budget' ? 'STOPPED at the budget limit' : stop ? `STOPPED: ${stop}` : 'finished'}; ${notStarted} run(s) not started; spent $${spent.toFixed(4)}`);
   return { stop, notStarted, spentUsd: spent };
 }
