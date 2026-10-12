@@ -125,3 +125,8 @@ qwen_qwen3-coder-30b-a3b-instruct__24-merge-records__E__t2#1
 qwen_qwen3-coder-30b-a3b-instruct__17-fix-iso-week__M__t2#1
 qwen_qwen3-coder-30b-a3b-instruct__02-ini-parse__F__t2#1
 openai_gpt-oss-20b__10-next-version__E__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__13-fix-csv-write__E__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__12-template-render__M__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__02-ini-parse__E__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__21-fix-sliding-window__M__t2#1
+openai_gpt-oss-20b__21-fix-sliding-window__F__t2#1
