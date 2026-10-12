@@ -77,3 +77,14 @@ openai_gpt-oss-20b__10-next-version__F__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__18-unit-convert__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__20-leaderboard__A__t1#1
 openai_gpt-oss-20b__17-fix-iso-week__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__10-next-version__A__t1#1
+openai_gpt-oss-20b__08-cron-next__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__16-rle-codec__M__t1#1
+openai_gpt-oss-20b__07-fix-path-normalize__F__t1#1
+openai_gpt-oss-20b__05-fix-retry__F__t1#1
+openai_gpt-oss-20b__06-markdown-table__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__24-merge-records__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__11-fix-inventory__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__19-fix-autocomplete__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__21-fix-sliding-window__F__t1#1
+openai_gpt-oss-20b__02-ini-parse__M__t1#1
