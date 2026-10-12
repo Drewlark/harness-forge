@@ -114,3 +114,16 @@ qwen_qwen3-coder-30b-a3b-instruct__01-parse-duration__A__t1#1
 openai_gpt-oss-20b__04-glob-match__A__t1#1
 openai_gpt-oss-20b__21-fix-sliding-window__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__14-argv-parse__M__t1#1
+openai_gpt-oss-20b__24-merge-records__M__t1#1
+openai_gpt-oss-20b__23-fix-order-workflow__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__16-rle-codec__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__19-fix-autocomplete__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__22-phone-normalize__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__17-fix-iso-week__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__10-next-version__M__t1#1
+openai_gpt-oss-20b__05-fix-retry__M__t1#1
+openai_gpt-oss-20b__02-ini-parse__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__16-rle-codec__F__t1#1
+openai_gpt-oss-20b__19-fix-autocomplete__A__t1#1
+openai_gpt-oss-20b__13-fix-csv-write__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__08-cron-next__M__t1#1
