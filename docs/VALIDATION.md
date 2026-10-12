@@ -3,7 +3,7 @@
 What has been verified, and how. Automated tests use scripted models and never touch the network. The live runs used the real Anthropic API with `claude-opus-5` (the default model at the time; the default is now `claude-opus-5-5`, which has not had a live run), mostly at low effort to keep costs small.
 
 ## Automated test suite
-`npm test` runs 310 tests. Platform-specific sandbox tests skip when their tool is absent (on a Linux host without bwrap or Docker, 4 are skipped: bwrap, docker and two macOS Seatbelt tests). They cover:
+`npm test` runs 316 tests. Platform-specific sandbox tests skip when their tool is absent (on a Linux host without bwrap or Docker, 4 are skipped: bwrap, docker and two macOS Seatbelt tests). They cover:
 - **Core loop:** tool rounds, parallel-safe batching, hook tiers and composition, deny/ask/defer, steering, structured output, transcript validation and repair, empty-response guards, input size guards.
 - **Providers:** Anthropic request/response mapping (cache layout, thinking/opaque replay, native system messages, effort, Haiku thinking), OpenAI-compatible mapping, middleware (retry, fallback, recorder, cache, router).
 - **Context:** masking with offload, summarization seeds (task verbatim, artifacts, read-state reset), handoff resets, the escalating ladder, sliding window, native options.
@@ -41,6 +41,10 @@ What has been verified, and how. Automated tests use scripted models and never t
 A code review for correctness and a check of the documentation against the code found bugs that the test suite had not covered. Each fix has a test that fails without it; the list is in `CHANGELOG.md`. The most serious were in the guardrails: commands nested inside `${…}` or `$((…))` were classified as read-only, `bash_background` ran outside the OS sandbox, and the protected-paths check could be bypassed with ordinary redirections. A separate check of all 754 URLs cited in `research/` found no fabricated citations; dead links and two misattributed figures were fixed.
 
 The provider was updated for Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5 (prices, context windows, and the request fields those models reject). These changes are unit-tested against the documented API rules but have not had a live run.
+
+## Harness experiment (prepared, not yet run)
+
+[`bench/`](../bench/) contains a preregistered three-arm experiment (bare loop, prompted, harness) on whether harness-run verification reduces false "done" reports, with 16 validated tasks. Its pipeline has been checked offline: every task passes `node bench/validate.ts`, a scripted run of all 48 cells grades correctly, and scripted agents in `test/bench.test.ts` show that the grading catches false "done" reports, giving up as "impossible", test-file edits, and that the API key never reaches the agents' environment or transcripts. It has not been run against a real model; results will go in `bench/RESULTS.md`.
 
 ## Known gaps / not yet verified
 - bwrap and docker have not been run on a real Linux host or Docker daemon; only their generated arguments are tested.
