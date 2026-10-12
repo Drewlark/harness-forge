@@ -13,7 +13,7 @@ Does harness-run verification stop an agent from reporting "done" when it isn't?
 
 ## Reproduce
 
-Requires Node ≥23.6 and `OPENROUTER_API_KEY`.
+Requires Node ≥23.6 and an OpenRouter key, either in `OPENROUTER_API_KEY` or, in a Claude Code cloud environment, as a network secret for `openrouter.ai`.
 
 ```bash
 node bench/validate.ts                                   # task suite checks, free

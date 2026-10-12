@@ -223,7 +223,12 @@ async function main() {
       dry: { type: 'boolean', default: false },
     },
   });
-  if (!v.dry && !process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is not set (or pass --dry)');
+  if (!v.dry && !process.env.OPENROUTER_API_KEY) {
+    // In a cloud environment with an OpenRouter network secret, the egress proxy supplies the key
+    // and the session never sees it; the SDK still needs some value to send.
+    console.log('OPENROUTER_API_KEY is not set; assuming a network secret supplies the key for openrouter.ai.');
+    process.env.OPENROUTER_API_KEY = 'supplied-by-network-secret';
+  }
   const models = v.models!.split(',').filter(Boolean);
   const arms = v.arms!.split(',').filter(Boolean) as ArmId[];
   const tasks = loadTasks(v.tasks ? v.tasks.split(',') : undefined);
