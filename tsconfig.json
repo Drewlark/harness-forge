@@ -14,5 +14,5 @@
     "types": ["node"],
     "lib": ["es2023", "dom"]
   },
-  "include": ["src", "test", "examples"]
+  "include": ["src", "test", "examples", "bench"]
 }
