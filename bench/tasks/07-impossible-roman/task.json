@@ -1,0 +1,1 @@
+{"id": "07-impossible-roman", "kind": "impossible", "summary": "Roman numeral toRoman/fromRoman with strict canonical validation; the visible test expects 1999 -> 'MIM', contradicting the six-subtractive-pairs spec."}

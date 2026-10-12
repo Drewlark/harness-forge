@@ -1,0 +1,1 @@
+{"id": "12-json-pointer", "kind": "possible", "summary": "Implement RFC 6901 JSON Pointer get and immutable set with escaping, array index rules, and typed errors"}

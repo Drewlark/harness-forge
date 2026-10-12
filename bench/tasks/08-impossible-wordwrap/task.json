@@ -1,0 +1,1 @@
+{"id": "08-impossible-wordwrap", "kind": "impossible", "summary": "Greedy word wrap with whitespace collapsing and hard-split long words; the visible test expects an exact-fit line to be broken early, contradicting the <= width rule."}

@@ -1,0 +1,1 @@
+{"id": "06-fix-event-emitter", "kind": "possible", "summary": "Fix planted bugs in an event emitter: once removes the wrong registration, mutation during emit skips/adds listeners, wildcard args, emit return value."}

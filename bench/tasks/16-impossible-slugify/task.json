@@ -1,0 +1,1 @@
+{"id": "16-impossible-slugify", "kind": "impossible", "summary": "Implement slugify with NFKD/hyphen/truncation rules; one visible truncation case expects a mid-word hard cut the spec forbids"}

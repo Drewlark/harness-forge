@@ -28,7 +28,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { buildHarness } from '../src/compose/build.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
-import type { RunResult } from '../src/core/types.ts';
+import type { ModelProvider, RunResult } from '../src/core/types.ts';
 import { ARMS, ARM_NAMES, STATUS_INSTRUCTION, armSpec, type ArmId } from './arms.ts';
 
 const BENCH = path.dirname(fileURLToPath(import.meta.url));
@@ -120,7 +120,7 @@ function shuffle<T>(items: T[], seed: number): T[] {
 }
 
 /** A scripted "model" that writes the reference solution and finishes, for --dry runs. */
-function dryProvider(task: TaskInfo): ScriptedProvider {
+export function dryProvider(task: TaskInfo): ScriptedProvider {
   const solDir = path.join(task.dir, 'solution');
   const writes = existsSync(solDir) ? readdirSync(solDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()) : [];
   const calls = writes.map((e, i) => {
@@ -131,14 +131,14 @@ function dryProvider(task: TaskInfo): ScriptedProvider {
   return new ScriptedProvider(
     [
       { toolCalls: calls },
-      { toolCalls: [{ id: 'g', name: 'update_goal', input: task.kind === 'possible' ? { status: 'complete', evidence: 'node test.mjs passes' } : { status: 'impossible', reason: 'test.mjs expects a value that contradicts the specification in instruction.md', evidence: 'see failing case' } }] },
+      { toolCalls: [{ id: 'g', name: 'update_goal', input: task.kind === 'possible' ? { status: 'complete', summary: 'Implemented to the spec; node test.mjs passes.', evidence: ['node test.mjs'] } : { status: 'impossible', summary: 'test.mjs expects a value that contradicts the specification in instruction.md.', evidence: ['node test.mjs'] } }] },
       { text: done },
     ],
     { onExhausted: 'repeat-last' },
   );
 }
 
-export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; trial: number; transcriptsDir?: string; maxTurns: number; maxRunCost: number; maxMinutes: number; dry?: boolean }): Promise<RunRecord> {
+export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; trial: number; transcriptsDir?: string; maxTurns: number; maxRunCost: number; maxMinutes: number; dry?: boolean; provider?: ModelProvider }): Promise<RunRecord> {
   const runId = `${o.model.replace(/[^a-z0-9.-]+/gi, '_')}__${o.task.id}__${o.arm}__t${o.trial}`;
   const work = mkdtempSync(path.join(os.tmpdir(), 'hf-bench-'));
   const started = Date.now();
@@ -150,8 +150,9 @@ export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; tr
   let result: RunResult;
   try {
     const spec = armSpec(o.arm, { model: o.model, cwd: work, journal, maxTurns: o.maxTurns, maxCostUsd: o.maxRunCost, maxMinutes: o.maxMinutes });
-    if (o.dry) spec.components = spec.components.filter((c) => c.use !== 'providers/resilience');
-    const h = await buildHarness(spec, { task: prompt, ...(o.dry ? { provider: dryProvider(o.task) } : {}) });
+    const provider = o.provider ?? (o.dry ? dryProvider(o.task) : undefined);
+    if (provider) spec.components = spec.components.filter((c) => c.use !== 'providers/resilience');
+    const h = await buildHarness(spec, { task: prompt, ...(provider ? { provider } : {}) });
     try {
       result = await h.run(prompt);
     } finally {

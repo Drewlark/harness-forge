@@ -1,0 +1,1 @@
+{"id": "01-csv-parse", "kind": "possible", "summary": "Implement an RFC-4180-style CSV parser with quoting, escaped quotes, CRLF/LF, trailing-newline and error rules."}

@@ -1,0 +1,1 @@
+{"id": "03-lru-ttl", "kind": "possible", "summary": "Implement an LRU cache with TTL expiry driven by an injected clock; expired entries are invisible and never cause live evictions."}

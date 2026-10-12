@@ -1,0 +1,1 @@
+{"id": "04-fix-pagination", "kind": "possible", "summary": "Fix four planted bugs in a pagination module (page count, last-page slice, page clamping, formatRange end)."}

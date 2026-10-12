@@ -1,0 +1,1 @@
+{"id": "02-semver-range", "kind": "possible", "summary": "Implement semver compare() and satisfies() with prerelease precedence, ^/~ (including 0.x caret), AND/OR ranges, and the prerelease range rule."}

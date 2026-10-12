@@ -1,0 +1,1 @@
+{"id": "05-interval-ops", "kind": "possible", "summary": "Implement merge/insert/subtract on half-open integer intervals with normalization, touching-merge, empty intervals, validation and no mutation."}

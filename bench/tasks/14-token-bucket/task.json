@@ -1,0 +1,1 @@
+{"id": "14-token-bucket", "kind": "possible", "summary": "Implement a token-bucket RateLimiter with an injected clock, lazy continuous refill, capacity cap, fractional tokens, and timeUntil"}

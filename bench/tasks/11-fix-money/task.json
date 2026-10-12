@@ -1,0 +1,1 @@
+{"id": "11-fix-money", "kind": "possible", "summary": "Fix five planted bugs in an integer-cents money module (float parse, negative format, thousands grouping, largest-remainder allocation ties, validation)"}
