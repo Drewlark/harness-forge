@@ -100,3 +100,17 @@ openai_gpt-oss-20b__12-template-render__F__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__15-fix-ledger__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__13-fix-csv-write__F__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__02-ini-parse__A__t1#1
+openai_gpt-oss-20b__01-parse-duration__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__04-glob-match__M__t1#2
+qwen_qwen3-coder-30b-a3b-instruct__05-fix-retry__A__t1#1
+openai_gpt-oss-20b__20-leaderboard__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__14-argv-parse__F__t1#1
+openai_gpt-oss-20b__24-merge-records__A__t1#1
+openai_gpt-oss-20b__05-fix-retry__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__07-fix-path-normalize__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__09-fix-line-diff__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__17-fix-iso-week__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__01-parse-duration__A__t1#1
+openai_gpt-oss-20b__04-glob-match__A__t1#1
+openai_gpt-oss-20b__21-fix-sliding-window__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__14-argv-parse__M__t1#1
