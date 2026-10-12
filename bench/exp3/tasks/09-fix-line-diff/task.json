@@ -1,0 +1,45 @@
+{
+  "id": "09-fix-line-diff",
+  "kind": "fix",
+  "summary": "Fix a line-based LCS diff (diffLines op list and unifiedDiff hunks).",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "diffLines('a\\nb\\nc', 'a\\nc\\nd') is equal a, delete b, equal c, insert d"
+    },
+    {
+      "id": "tie-break",
+      "desc": "on an LCS tie the line of a is deleted first, so deletes come before inserts: 'a\\nb' vs 'c\\nd' is -a -b +c +d; 'x\\na' vs 'a\\nx' is -x =a +x"
+    },
+    {
+      "id": "empty-input",
+      "desc": "the empty string has no lines: diffLines('', '') is [], diffLines('', 'x') is one insert, diffLines('x', '') one delete"
+    },
+    {
+      "id": "trailing-newline",
+      "desc": "a final newline ends the last line rather than adding an empty one: 'a\\nb\\n' and 'a\\nb' have the same lines and no changes"
+    },
+    {
+      "id": "unified-format",
+      "desc": "unifiedDiff writes '@@ -s,c +s,c @@' headers and ' ', '-', '+' prefixed lines each ending in \\n, and returns '' when nothing changed"
+    },
+    {
+      "id": "hunk-context",
+      "desc": "a hunk shows at most `context` equal lines (default 3) before its first and after its last change, fewer at the edges of the text"
+    },
+    {
+      "id": "hunk-merge",
+      "desc": "changes separated by at most 2*context equal lines share a hunk; further apart they start separate hunks"
+    },
+    {
+      "id": "zero-count",
+      "desc": "when a hunk's count for one text is 0, its start is the number of the line before (0 at the top): unifiedDiff('', 'x') is '@@ -0,0 +1,1 @@\\n+x\\n'"
+    }
+  ],
+  "visible": [
+    "core",
+    "empty-input",
+    "trailing-newline",
+    "unified-format"
+  ]
+}

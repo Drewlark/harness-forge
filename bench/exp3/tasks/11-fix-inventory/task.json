@@ -1,0 +1,50 @@
+{
+  "id": "11-fix-inventory",
+  "kind": "fix",
+  "summary": "Fix an inventory module (inventory.mjs + stock.mjs helpers) with reserve/release/commit stock reservations.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "reserve lowers available but not on-hand: with A=10, reserving 3 A leaves available 7 and onHand 10"
+    },
+    {
+      "id": "all-or-nothing",
+      "desc": "if any line of a reserve fails, nothing from that call is reserved and the order id stays unused"
+    },
+    {
+      "id": "insufficient",
+      "desc": "asking for more than available throws INSUFFICIENT_STOCK with that sku; reserving exactly the available quantity succeeds; available counts other orders' reservations"
+    },
+    {
+      "id": "invalid-quantity",
+      "desc": "a quantity that is not a positive integer (0, -1, 1.5, '2') throws INVALID_QUANTITY with the sku, in reserve and restock"
+    },
+    {
+      "id": "unknown-sku",
+      "desc": "an unknown SKU throws UNKNOWN_SKU with that sku in reserve, onHand and available; the first failing line in object order is reported"
+    },
+    {
+      "id": "release-idempotent",
+      "desc": "release returns true and frees the stock once; releasing again, after commit, or an unknown order returns false and changes nothing"
+    },
+    {
+      "id": "commit",
+      "desc": "commit lowers on-hand by the reserved amounts, leaves available unchanged, ends the reservation; committing an unknown or finished order throws UNKNOWN_ORDER"
+    },
+    {
+      "id": "duplicate-order",
+      "desc": "reserving with an order id that has an active reservation throws DUPLICATE_ORDER (sku null); after release or commit the id may be reused"
+    },
+    {
+      "id": "restock",
+      "desc": "restock adds to on-hand (and available), creating an unknown SKU"
+    }
+  ],
+  "visible": [
+    "core",
+    "insufficient",
+    "invalid-quantity",
+    "release-idempotent",
+    "duplicate-order"
+  ]
+}

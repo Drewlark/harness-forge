@@ -1,0 +1,45 @@
+{
+  "id": "13-fix-csv-write",
+  "kind": "fix",
+  "summary": "Fix toCSV(rows, options), which serializes an array of objects to CSV text.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "toCSV([{ a: 1, b: 'x' }, { a: 2, b: 'y' }]) is 'a,b\\r\\n1,x\\r\\n2,y\\r\\n'"
+    },
+    {
+      "id": "quoting",
+      "desc": "a field containing a comma, \\n or \\r is wrapped in double quotes, header names included; other fields are never quoted"
+    },
+    {
+      "id": "quote-doubling",
+      "desc": "a field containing a double quote is quoted and each \" inside is doubled: say \"hi\" -> \"say \"\"hi\"\"\""
+    },
+    {
+      "id": "columns",
+      "desc": "columns come from options.columns in that order, else the first row's keys; keys that are not columns are ignored and a missing column is an empty field"
+    },
+    {
+      "id": "empty-values",
+      "desc": "null and undefined values give an empty field, while 0 and false are written as '0' and 'false'"
+    },
+    {
+      "id": "line-endings",
+      "desc": "lines end with options.eol (default '\\r\\n'), including the last line"
+    },
+    {
+      "id": "no-rows",
+      "desc": "with no rows the result is '' unless columns are given, in which case it is just the header line"
+    },
+    {
+      "id": "no-header",
+      "desc": "header: false leaves out the header line"
+    }
+  ],
+  "visible": [
+    "core",
+    "quoting",
+    "empty-values",
+    "line-endings"
+  ]
+}

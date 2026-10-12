@@ -1,0 +1,50 @@
+{
+  "id": "08-cron-next",
+  "kind": "implement",
+  "summary": "Implement nextCron(expression, after): the next UTC time matching a 5-field cron expression.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "nextCron('30 9 * * *', 2026-03-10T08:00Z) is 2026-03-10T09:30Z, and it rolls over to the next day after 09:30"
+    },
+    {
+      "id": "strictly-after",
+      "desc": "the result is strictly after `after` with zero seconds: from exactly 09:30:00Z, '30 9 * * *' gives 09:30 the next day"
+    },
+    {
+      "id": "lists-ranges",
+      "desc": "comma lists and inclusive ranges A-B work in any field: '0 9-17 * * *', '15 1-3,7 * * *'"
+    },
+    {
+      "id": "steps",
+      "desc": "*/S and A-B/S take every S-th value starting at the range's first value: '5-30/10' is 5,15,25; '*/10' in day-of-month is 1,11,21,31"
+    },
+    {
+      "id": "rollover",
+      "desc": "real month lengths, leap years and year rollover: '0 0 31 * *' skips 30-day months, '0 0 29 2 *' finds the next leap year, '0 0 1 1 *' goes to the next year"
+    },
+    {
+      "id": "day-of-week",
+      "desc": "day-of-week 0-6 with 0 = Sunday restricts the day when day-of-month is *: '0 8 * * 0' runs on Sundays"
+    },
+    {
+      "id": "dom-dow-or",
+      "desc": "when both day-of-month and day-of-week are restricted (not exactly '*'), a day matches if either matches"
+    },
+    {
+      "id": "validation",
+      "desc": "bad syntax or field count throws SyntaxError; out-of-range values, start > end or a zero step throw RangeError"
+    },
+    {
+      "id": "impossible",
+      "desc": "if nothing matches within 10 years (e.g. '0 0 30 2 *'), nextCron returns null"
+    }
+  ],
+  "visible": [
+    "core",
+    "strictly-after",
+    "rollover",
+    "day-of-week",
+    "dom-dow-or"
+  ]
+}

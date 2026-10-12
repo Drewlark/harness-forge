@@ -1,0 +1,50 @@
+{
+  "id": "12-template-render",
+  "kind": "implement",
+  "summary": "Implement a small Mustache-like render(template, data) with escaping, sections and context lookup.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "render('Hello {{name}}!', { name: 'Ann' }) is 'Hello Ann!', with spaces inside braces allowed"
+    },
+    {
+      "id": "escape",
+      "desc": "{{x}} HTML-escapes & < > \" ' as &amp; &lt; &gt; &quot; &#39;"
+    },
+    {
+      "id": "raw",
+      "desc": "{{{x}}} inserts the value without escaping"
+    },
+    {
+      "id": "paths",
+      "desc": "dotted paths read nested values; missing steps, null and undefined render empty while 0 renders '0'"
+    },
+    {
+      "id": "list-section",
+      "desc": "{{#xs}}..{{/xs}} renders once per array item with the item as context ({{.}} for primitives); an empty array renders nothing"
+    },
+    {
+      "id": "truthy-section",
+      "desc": "a section over a truthy non-array renders once (an object becomes the context); falsy values render nothing"
+    },
+    {
+      "id": "inverted",
+      "desc": "{{^x}}..{{/x}} renders once exactly when x is falsy or an empty array"
+    },
+    {
+      "id": "context-lookup",
+      "desc": "names are looked up from the innermost context outward; the first context having the key wins even if its value is falsy"
+    },
+    {
+      "id": "errors",
+      "desc": "an unclosed {{, an unclosed section, or a mismatched or stray closing tag throws SyntaxError"
+    }
+  ],
+  "visible": [
+    "core",
+    "escape",
+    "truthy-section",
+    "inverted",
+    "context-lookup"
+  ]
+}
