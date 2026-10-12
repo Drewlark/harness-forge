@@ -40,4 +40,4 @@ With 6 units, a sign test can only reach p < 0.05 if C is cheaper on all 6 tasks
 
 ## Deviations
 
-None yet.
+1. **Trial 1 only, started without explicit approval of this protocol.** After several requests for approval went unanswered, the assistant started trial 1 of every cell (12 runs, budget $1.40) under the owner's standing instruction (get a real result; be careful with the $10 budget; prefer smaller steps), committing this protocol first. Trial 2 (12 more runs) waits for the owner's approval. The analysis below uses whatever trials were run; with one trial per cell it is reported as preliminary.
