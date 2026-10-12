@@ -10,11 +10,16 @@ harness-forge's premise: you say what you want to happen, and an agent assembles
 
 ## Arms
 
+*Revised after review: opencode is an interactive coding tool, not an autonomous harness, so it is not the baseline.*
+
 | Arm | What runs |
 |---|---|
-| **O** | [opencode](https://github.com/anomalyco/opencode) (about 213k GitHub stars, maintained, any provider), headless: `opencode run --model openrouter/<model> --format json`, its default `build` agent, no project config beyond the model and routing |
 | **C** | harness-forge, using a `HarnessSpec` **composed per task** from the task brief alone (see Composition), frozen and committed before any run |
-| **A** (optional, if budget allows) | harness-forge's `minimal` blueprint: separates "harness-forge's loop" from "the composition" |
+| **G** | harness-forge's generic `autonomous-coding` blueprint, the same for every task (configured only with the brief's test command, if any). C vs G isolates the claim that composing per task beats one general autonomous setup. |
+| **H** | [OpenHands](https://docs.openhands.dev/openhands/usage/cli/headless) in headless mode (`openhands --headless --json -t ...`, auto-approves every action), an autonomous harness in wide use, model through OpenRouter via the proxy |
+| **A** (optional) | harness-forge's `minimal` blueprint, as a floor |
+
+Primary comparison: **C vs G**. Secondary: **C vs H**.
 
 **Composition.** For each task, a fresh Claude session that has only the task brief (the same text the agent gets, including the user's intent) and harness-forge's documentation writes the spec, the way a user would ask Claude Code with the harness-forge plugin (`/forge`) to do it. It never sees graders, solutions or results. Every composed spec is committed, with the composer's transcript, before the first paid run. As a check, `hforge recommend` is also run on each brief, and the two are compared.
 
@@ -46,9 +51,9 @@ Four families, 4 tasks each (16 tasks), written and mechanically validated befor
 
 ## Design and analysis
 
-2 models × 16 tasks × 2 arms (O, C) × 2 trials = 128 runs; about $1.50 to $2.50 at the projected $0.006 to $0.01 per cached run. Optionally add A (64 runs). Same per-run limits for every arm ($0.20, 60 model calls, 15 minutes). Seeded interleaved order, trial 1 of every cell before trial 2.
+2 models × 16 tasks × 3 arms (C, G, H) × 2 trials = 192 runs; about $2 to $3 at the projected $0.006 to $0.01 per cached run, so trial 2 may be cut by the budget (trial 1 of every cell runs first). A only if budget remains. Same per-run limits for every arm ($0.20, 60 model calls, 15 minutes). Seeded interleaved order, trial 1 of every cell before trial 2.
 
-Primary test: C vs O on intent met, units = (model, task), paired bootstrap CI and exact sign test, as in experiment 3. Secondary: by family; cost per success; cache hit rate; "needs a person".
+Primary test: C vs G on intent met; C vs H secondary, units = (model, task), paired bootstrap CI and exact sign test, as in experiment 3. Secondary: by family; cost per success; cache hit rate; "needs a person".
 
 Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check plumbing, cache hit rate and cost. Not analyzed.
 
