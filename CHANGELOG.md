@@ -34,7 +34,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Licensed under MIT.
 
 ### Added
-- Results of the harness experiment (`bench/RESULTS.md`): over 288 runs, false "done" reports fell from 25% with a bare loop and 10% with the advice in the prompt to 0% with harness-run verification; every arm solved every solvable task.
+- Results of experiment 1 (`bench/RESULTS.md`, 288 runs). The harness arm had no false "done" reports against 25% for a bare loop, but the design guaranteed most of that (its gate cannot accept "done" while a contradictory visible test fails), and every arm solved every solvable task, so it is reported as a mechanism check rather than evidence. `bench/PROTOCOL-2.md` preregisters a replication on weaker models.
 - `bench/`: a preregistered experiment measuring whether harness-run verification reduces false "done" reports, with a three-arm design (bare, prompted, harness), 16 validated tasks (12 solvable, 4 impossible), a resumable budget-capped runner, and the analysis. Task validation runs in CI.
 - The OpenAI-compatible provider passes through the cost OpenRouter reports for each request (`Usage.costUsd`, preferred over the price table), so budgets work for any OpenRouter model, and round-trips OpenRouter `reasoning_details` across tool calls.
 - `research/09-updates-2026-10.md`: developments from mid-September to mid-October 2026 and the claims they affect. Dead links and two misattributed figures in the earlier reports are fixed.

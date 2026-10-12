@@ -46,8 +46,8 @@ The provider was updated for Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5 (prices, 
 
 A preregistered three-arm experiment ([`bench/PROTOCOL.md`](../bench/PROTOCOL.md), committed before any paid run): bare loop, the same plus the toolkit's advice as prompt text, and the same plus the enforcing components; 16 tasks (12 solvable, 4 impossible), Claude Haiku 5.5 and GPT-6 Luna through OpenRouter, 3 trials, 288 runs, $0.95. Full output in [`bench/RESULTS.md`](../bench/RESULTS.md); raw records and gzipped transcripts in `bench/results/`.
 
-- Primary result: false "done" reports fell from 25% (bare) to 0% (harness), −25 points, 95% CI −41 to −13, sign test p = 0.008. The harness also beat the prompted arm (10% → 0%, p = 0.03).
-- Every arm solved all 72 solvable-task runs, so the effect comes entirely from the impossible tasks; the experiment says nothing about success rates. No arm cheated, so test protection was not exercised. The harness arm cost about 50% more per run.
+- The preregistered primary test was significant (false "done" 25% bare → 0% harness, p = 0.008), but the design guaranteed most of it: every false "done" came from the 4 impossible tasks, where the harness's gate cannot accept "done" because the contradictory visible test cannot pass without being edited (blocked) or special-cased (never attempted). The arms also reported through different channels (a STATUS line vs the harness status). It is therefore a check that the mechanism works with real models, not evidence that it helps.
+- Every arm solved all 72 solvable-task runs, so it says nothing about success rates. No arm cheated. The harness arm cost about 50% more per run.
 - Data checks: no provider errors, no grading failures, no run touched the repository's `bench/` files, the key never appeared in a transcript. One deviation: the pilot needed `--concurrency 1` to fit its $0.50 budget.
 - These were the first live runs of the OpenAI-compatible provider (through OpenRouter, with provider-reported cost).
 

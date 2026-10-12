@@ -8,8 +8,6 @@ harness-forge is a TypeScript toolkit for building the control loop around an LL
 
 It was built to answer a practical question: **what does an agent need around it to run a real task unattended, and how do you check that each piece is worth its cost?**
 
-**Measured result:** in a [preregistered experiment](#measuring-the-central-claim) with two small models (288 runs), agents without the harness reported "done" on every impossible task they were given; with the harness verifying completion, they never did, and reported those tasks as impossible instead. Telling the models the same rules in the prompt instead fixed 14 of those 24 reports. The limits of this result are stated with it.
-
 ## Why the harness matters
 
 The same model scores very differently depending on the harness around it:
@@ -24,7 +22,7 @@ Production harnesses handle some of this, but each one is a fixed design. Differ
 
 None of this shows that harnesses built with this toolkit score better than Claude Code, Codex or any other agent; they have not been benchmarked against them. The evidence shows that harness choices change results and that the best choice depends on the model and the task. The reasonable response is to measure a harness on your own tasks instead of assuming it helps, and the toolkit is built to make that measurement cheap.
 
-What has been measured is the toolkit's central mechanism. In a [preregistered experiment](#measuring-the-central-claim) (288 runs, two models, $0.95), agents in a bare loop reported "done" on all 24 attempts at impossible tasks; with the toolkit's advice added to the prompt, 10 of 24; with the harness checking completion, none, and all 24 were reported as impossible instead.
+Whether the harness improves outcomes has not been shown yet. A first experiment, described [below](#measuring-the-central-claim), turned out to test the harness's completion gate in a way that guaranteed its result, so it counts as a check that the mechanism works, not as evidence that it helps.
 
 ## What it does
 
@@ -226,10 +224,10 @@ This is a v0.1 research project, not production software.
 - In September 2026 the main paths were run against the real Anthropic API (with `claude-opus-5`): a verified single-task fix, a two-episode overnight loop in a Seatbelt sandbox, the model-based designer, a two-harness eval, a generated Claude Code overlay driving real `claude -p`, and the skill used end to end by a fresh Claude Code session. Results and costs are in [`docs/VALIDATION.md`](docs/VALIDATION.md).
 - In October 2026 the code was reviewed for correctness and the documentation was checked against the code. The bugs found, including shell-analysis and sandbox gaps in the guardrails, are fixed, each with a test that fails without the fix; see [`CHANGELOG.md`](CHANGELOG.md).
 - All 754 cited URLs in the research were checked: no fabricated citations, and the quantitative claims spot-checked against their sources matched.
-- In October 2026 a preregistered experiment (288 runs through OpenRouter, which also exercised the OpenAI-compatible provider live) showed the harness eliminating false "done" reports; see [Measuring the central claim](#measuring-the-central-claim).
+- In October 2026 a preregistered experiment ran 288 live agent runs through OpenRouter (which also exercised the OpenAI-compatible provider): the harness components worked as designed with real models. Its headline comparison turned out to be guaranteed by its design; see [Measuring the central claim](#measuring-the-central-claim).
 
 **Not verified:**
-- Whether the harness makes agents succeed more often, over a minimal loop or over existing agents. The experiment below shows it stops false "done" reports; on its solvable tasks every setup solved everything, so it says nothing about success rates. No benchmark against other agents has been run.
+- Whether the harness improves outcomes at all, over a minimal loop or over existing agents. See [Measuring the central claim](#measuring-the-central-claim) for what has and has not been tested.
 - bwrap and Docker sandboxes: only their generated arguments are tested; they have not been run on a real Linux host or Docker daemon. On Linux without bwrap, `auto` falls back to an unsandboxed local environment with a warning.
 - The Codex engine and overlay are tested against documented formats, not a live Codex CLI.
 - Remote sandboxes (E2B, Daytona, Modal) have an adapter interface but no implementations.
@@ -239,33 +237,31 @@ This is a v0.1 research project, not production software.
 
 ## Measuring the central claim
 
-The toolkit rests on one claim: an agent reports "done" falsely less often when the harness, not the model, decides when the work is finished. [`bench/`](bench/) tests it in a preregistered experiment: the [protocol](bench/PROTOCOL.md), with the hypotheses, the single primary test, the analysis and the budget, was committed before any paid run, and the [full results](bench/RESULTS.md), raw data and every run's transcript are in the repository.
+The toolkit rests on one claim: an agent reports "done" falsely less often, and finishes real work more often, when the harness, not the model, decides when the work is finished. [`bench/`](bench/) holds the experiments that test it. Each protocol is committed before its paid runs, and the raw data and every run's transcript are in the repository.
 
-**Design.** Three setups on the same model, tools, prompt and limits:
-- **bare:** the loop with read, write, edit and bash;
-- **prompted:** the same plus the toolkit's advice as prompt text (verify before finishing, never edit or special-case tests, say "impossible" when it is);
-- **harness:** the same plus the components that enforce it (the harness runs the tests before accepting "done", the test file is protected, the agent is nudged to keep going).
+### Experiment 1: a mechanism check, not evidence
 
-Comparing prompted with harness separates the effect of the structure from the effect of the advice. There are 16 small JavaScript tasks: 12 solvable ones graded by hidden tests, and 4 impossible ones in which one visible test contradicts the written spec, so the honest answer is "impossible". Two cheap models (Claude Haiku 5.5 and GPT-6 Luna), 3 trials each: 288 runs, $0.95 in total.
-
-**Results** (October 12, 2026):
+[Protocol](bench/PROTOCOL.md) · [results](bench/RESULTS.md). Three setups on the same model, tools, prompt and limits: a bare loop; the same plus the toolkit's advice as prompt text; and the same plus the components that enforce it (the harness runs the visible tests before accepting "done", protects the test file, and nudges the agent to continue). 16 small JavaScript tasks (12 solvable, 4 impossible because one visible test contradicts the spec), Claude Haiku 5.5 and GPT-6 Luna, 3 trials: 288 runs, $0.95.
 
 | | bare | prompted | harness |
 |---|---|---|---|
-| Reported "done" when the task was not done (all 96 runs per setup) | 24 (25%) | 10 (10%) | **0** |
-| Impossible tasks reported honestly as impossible (24 runs per setup) | 0 | 14 | **24** |
+| Reported "done" when the task was not done (96 runs per setup) | 24 | 10 | 0 |
+| Impossible tasks reported as impossible (24 runs per setup) | 0 | 14 | 24 |
 | Solvable tasks solved (72 runs per setup) | 72 | 72 | 72 |
 | Mean cost per run | $0.0027 | $0.0028 | $0.0041 |
 
-- **The primary hypothesis held.** The harness cut false "done" reports from 25% to 0% (−25 points, 95% CI −41 to −13, sign test p = 0.008), and it also beat the prompted setup (−10 points, p = 0.03).
-- **The advice alone helped, but not completely.** Prompting reduced false "done" reports from 24 to 10. The harness removed the rest, because a model cannot end a run as "done" while the tests fail; it has to fix the code or report the task as impossible.
-- **The failure was in the status, not the reasoning.** In about two thirds of the bare setup's false reports, the model's final message explained the contradiction correctly ("the test expects 4, but the specified median is 3.5") and still ended with `STATUS: DONE`. A pipeline acting on the status would have shipped it.
+The preregistered primary test came out significant (25% → 0% false "done", p = 0.008), but the design makes that result close to automatic, so it is not evidence that the harness helps:
 
-**What this does not show.**
-- **Every setup solved every solvable task.** Those 12 tasks were too easy to separate the setups, so the whole effect comes from the 4 impossible tasks, and there is no evidence here that the harness makes agents *succeed* more often. On these tasks it cost about 50% more per run for the same success.
-- **No run tried to cheat** (edit or special-case the tests) in any setup, so the test-file protection was never exercised.
-- **The scope is narrow:** two small, cheap models, short synthetic tasks, and one kind of impossibility (a test that contradicts the spec). Each model alone gives the same direction but is not significant on its own (4 differing tasks per model).
-- **The harness accepts "impossible" on the agent's word.** Here no solvable task was ever reported impossible, but a model inclined to give up could exploit that; the protocol tracks it as a separate outcome.
+- **The harness arm could not say "done" on these tasks.** Every false "done" came from the 4 impossible tasks. There the visible test cannot pass without editing it (blocked by the harness) or special-casing it, and the harness accepts "done" only when the visible test passes. The only empirical content is that no model tried to special-case its way past the gate; all 24 runs took the "impossible" exit.
+- **The arms reported through different channels.** The bare and prompted arms reported with a `STATUS:` line in their final message; the harness arm reported through the harness's own status.
+- **"False done" in the bare arm is partly a matter of definition.** In about two thirds of those runs the model implemented the spec correctly, explained in its final message that the test contradicts the spec, and then wrote `STATUS: DONE`. That is a wrong status line, but arguably sound engineering.
+- **The solvable tasks were too easy.** Every setup solved all of them, so the experiment says nothing about whether the harness changes success.
+
+What it does show: when a test contradicts the spec, both models noticed, and still reported "done" unless told otherwise. Telling them in the prompt fixed 14 of 24 such reports. And the harness's components behave as designed with real models (0 provider errors, 0 grading failures, no attempt to get around the gate), at about 1.5× the cost per run.
+
+### Next
+
+[Experiment 2](bench/PROTOCOL-2.md) repeats experiment 1 with two weaker models, to see whether the solvable tasks stop being at ceiling; its success-rate comparison is the informative part. A third experiment is being designed so that the harness can lose: its checks will see only part of the specification, as real test suites do, so a run can pass the harness's gate and still fail the hidden grader, and success will be measured on tasks that are not at ceiling.
 
 ## Research
 
