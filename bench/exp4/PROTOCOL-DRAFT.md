@@ -80,6 +80,16 @@ Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check pl
 
 Two pilots, $0.24 in total ([`results/pilot*.jsonl`](results/)): one task from each of the four families (b1, c1, x1, s1), arms C, G and H, both models, 1 trial. Every run that ran met the intent: 26 of 26 (the first two OpenHands runs on DeepSeek failed before any model call because OpenHands asked for more output tokens than DeepSeek's endpoint allows; with the proxy's output cap both met it). Cache hit rates were 87 to 98% on DeepSeek and 56 to 92% on MiMo. **These tasks are at ceiling for these models, so the main run as designed could not separate the arms.** The task suite needs to be harder (longer, more items, rules that must hold across a long run) before a main run.
 
+### Long-task pilot (DeepSeek only, L1, 1 trial; $0.26)
+
+| Arm | Met | Model calls | Cost | Minutes | Cache hit |
+|---|---|---|---|---|---|
+| C composed | yes | 39 | $0.061 | 6 | 93% |
+| G generic `autonomous-coding` | yes | 139 | $0.169 | 17 | 95% |
+| H OpenHands | no | 5 | $0.025 | 3 | 66% |
+
+OpenHands stopped after 5 calls on a request error from DeepSeek: *"The `reasoning_content` in the thinking mode must be passed back to the API."* DeepSeek V4.1 requires the model's earlier reasoning to be sent back on later turns; OpenHands (through LiteLLM) does not, so once the model reasons before a tool call, every later request fails. This is an integration defect between OpenHands and this model, not the agent's behavior; harness-forge replays reasoning and was not affected. Two shorter OpenHands runs on DeepSeek earlier worked. A comparison with OpenHands on DeepSeek would therefore mostly measure this defect; OpenHands should be compared on MiMo, or the defect reported as a result of its own.
+
 ## Known limits
 
 - The composer is Claude; a different composer may compose differently. The composer's transcripts are published so this can be judged.
