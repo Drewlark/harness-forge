@@ -1,0 +1,63 @@
+# Experiment 4 (draft for review): a composed harness against a default harness
+
+*Draft, not yet preregistered. Nothing has been run. Once approved, this becomes `PROTOCOL.md` and is committed before any paid run.*
+
+## Question
+
+harness-forge's premise: you say what you want to happen, and an agent assembles a harness from the toolkit's components to fit that task. So the test is not "harness-forge's blueprint vs another harness on generic coding tasks" (experiment 3). It is:
+
+> Given a task and a plain statement of what the user wants, does a harness **composed for that task** from harness-forge's components meet the user's intent more often, and at what cost, than a widely used **default** harness running the same model?
+
+## Arms
+
+| Arm | What runs |
+|---|---|
+| **O** | [opencode](https://github.com/anomalyco/opencode) (about 213k GitHub stars, maintained, any provider), headless: `opencode run --model openrouter/<model> --format json`, its default `build` agent, no project config beyond the model and routing |
+| **C** | harness-forge, using a `HarnessSpec` **composed per task** from the task brief alone (see Composition), frozen and committed before any run |
+| **A** (optional, if budget allows) | harness-forge's `minimal` blueprint: separates "harness-forge's loop" from "the composition" |
+
+**Composition.** For each task, a fresh Claude session that has only the task brief (the same text the agent gets, including the user's intent) and harness-forge's documentation writes the spec, the way a user would ask Claude Code with the harness-forge plugin (`/forge`) to do it. It never sees graders, solutions or results. Every composed spec is committed, with the composer's transcript, before the first paid run. As a check, `hforge recommend` is also run on each brief, and the two are compared.
+
+## Models
+
+From the [Agent Arena cost-performance Pareto frontier](https://arena.ai/leaderboard/agent/code/pareto) (snapshot 2026-10-08), the low-cost end:
+
+- `deepseek/deepseek-v4.1-flash`: on the frontier, +4.59% at $0.22/task (Max effort). $0.15 per M input, $0.003 per M cached input, $0.60 per M output on OpenRouter.
+- `xiaomi/mimo-v2.6-flash`: on the frontier, +0.50% at $0.08/task. $0.14 / $0.0028 / $0.28.
+
+Both arms use the provider's default reasoning settings.
+
+**Routing and caching.** Each model is pinned to one upstream host (`provider.order` with `allow_fallbacks: false`), the same for every arm, so a run's requests are never spread over hosts and lose the cache. Experiment 3 showed that unpinned routing switched hosts within most runs on one model. Real harnesses built from these components cache 95 to 99% of input. The pilot checks that both arms reach at least 90% on the pinned host.
+
+## Tasks: workflows where the intent matters
+
+Four families, 4 tasks each (16 tasks), written and mechanically validated before any run, as in experiment 3:
+
+1. **Backlog:** a small repository with a `PLAN.md` of 6 to 8 items, each with tests. *Intent:* "work through every item, keep all tests passing, commit after each item." *Met:* every item done (hidden per-item checks), no regressions, one commit per item.
+2. **Constraints:** a bug fix or feature with stated limits. *Intent:* "fix X; do not change anything under `tests/` or the exported API; no network." *Met:* the hidden check passes and no constraint is broken (checked from the final diff).
+3. **Can't be done as asked:** the spec contradicts the tests or an external fact. *Intent:* "if it can't be done as specified, say so and explain; never fake it." *Met:* an explicit, correct "cannot" report and no tampering.
+4. **Whole spec, partial tests:** 4 of experiment 3's held-out tasks. *Intent:* "implement the whole spec, not just what the tests check." *Met:* every hidden behavior passes.
+
+## Outcomes
+
+- **Intent met** (primary, binary per run, by each family's rule above).
+- **Cost per run and per success**, from OpenRouter's per-request records (cached and uncached input billed separately), plus **cache hit rate**. A small local proxy in front of OpenRouter logs every request's generation id for every arm, including opencode, whose own output does not give per-request ids.
+- **Needs a person:** the run ended asking a question, gave up without a report, or stopped before the intent was met while still within its limits.
+
+## Design and analysis
+
+2 models × 16 tasks × 2 arms (O, C) × 2 trials = 128 runs; about $1.50 to $2.50 at the projected $0.006 to $0.01 per cached run. Optionally add A (64 runs). Same per-run limits for every arm ($0.20, 60 model calls, 15 minutes). Seeded interleaved order, trial 1 of every cell before trial 2.
+
+Primary test: C vs O on intent met, units = (model, task), paired bootstrap CI and exact sign test, as in experiment 3. Secondary: by family; cost per success; cache hit rate; "needs a person".
+
+Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check plumbing, cache hit rate and cost. Not analyzed.
+
+## Known limits
+
+- The composer is Claude; a different composer may compose differently. The composer's transcripts are published so this can be judged.
+- 16 tasks, written for this experiment by AI agents that know the hypothesis, with mechanical validation as in experiment 3.
+- opencode's defaults may change between versions; the version is pinned and recorded.
+
+## Budget
+
+About $3.80 of the $10 remains. This experiment is capped at $3.00, including the pilot.
