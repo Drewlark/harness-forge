@@ -1,13 +1,15 @@
 /**
- * Example 5 — is each component earning its keep? (scripted, no API key)
+ * Example 5 — does each component improve results enough to justify it? (scripted, no API key)
  *
  * Harness components encode assumptions about what the model can't do; they
  * expire as models improve. This runs a small suite with a full harness and
  * with each component removed, then prints the marginal effect of each.
  *
  * The scripted "model" here only finishes properly when the stop gate pushes it
- * (it stops early otherwise), so the stop gate shows a real effect while the
- * planning plugin shows none.
+ * (it stops early otherwise), so removing the stop gate drops success from 100% to
+ * 0% while removing the planning plugin changes nothing. With only 4 tasks, even
+ * that 4/0 split is reported as "no detectable effect" (sign test p = 0.125): the
+ * verdict requires statistical evidence, not just a large difference.
  *
  *   node examples/05-ablation.ts
  */
