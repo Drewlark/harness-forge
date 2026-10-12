@@ -11,3 +11,17 @@ qwen_qwen3-coder-30b-a3b-instruct__08-cron-next__F__t1#1
 openai_gpt-oss-20b__12-template-render__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__18-unit-convert__A__t1#1
 openai_gpt-oss-20b__20-leaderboard__A__t1#1
+openai_gpt-oss-20b__04-glob-match__F__t1#1
+openai_gpt-oss-20b__04-glob-match__M__t1#1
+openai_gpt-oss-20b__15-fix-ledger__M__t1#1
+openai_gpt-oss-20b__21-fix-sliding-window__F__t1#1
+openai_gpt-oss-20b__23-fix-order-workflow__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__11-fix-inventory__F__t1#1
+openai_gpt-oss-20b__03-fix-query-string__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__03-fix-query-string__M__t1#1
+openai_gpt-oss-20b__14-argv-parse__F__t1#1
+openai_gpt-oss-20b__11-fix-inventory__F__t1#1
+openai_gpt-oss-20b__06-markdown-table__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__12-template-render__M__t1#1
+openai_gpt-oss-20b__08-cron-next__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__20-leaderboard__F__t1#1
