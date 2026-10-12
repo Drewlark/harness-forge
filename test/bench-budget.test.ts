@@ -68,3 +68,18 @@ test('a provider failure is rerun once and the first attempt is kept as supersed
   assert.deepEqual(recs.map((x) => [x.attempt, !!x.superseded, !!x.providerError]), [[1, true, true], [2, false, false]]);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('a run with tokens but no cost is rerun as a provider failure; three of them stop scheduling', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hf-budget-'));
+  const out = path.join(dir, 'r.jsonl');
+  let calls = 0;
+  // The first call is billed at $0 (an upstream error), every later call normally.
+  const r1 = await runWithBudget({ cells: [0, 1], idOf: (i) => `run${i}`, run: async (i, attempt) => ({ runId: `run${i}`, costUsd: calls++ === 0 ? 0 : 0.01, inputTokens: 5, outputTokens: 5, ...(attempt ? { attempt } : {}) }), out, budget: 5, maxRunCost: 0.2, concurrency: 1, log: () => {} });
+  assert.equal(r1.stop, undefined);
+  assert.deepEqual(readRecords<BudgetedRecord>(out).map((x) => [x.runId, !!x.superseded]), [['run0', true], ['run0', false], ['run1', false]]);
+
+  const out2 = path.join(dir, 'r2.jsonl');
+  const r2 = await runWithBudget({ cells: [0, 1, 2, 3], idOf: (i) => `run${i}`, run: async (i) => ({ runId: `run${i}`, costUsd: 0, inputTokens: 5, outputTokens: 5 }), out: out2, budget: 5, maxRunCost: 0.2, concurrency: 1, log: () => {} });
+  assert.match(r2.stop ?? '', /no cost/);
+  rmSync(dir, { recursive: true, force: true });
+});

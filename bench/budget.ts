@@ -11,7 +11,9 @@
  *   process died mid-run) is charged the full per-run cap, permanently, in `<out>.lost.jsonl`.
  * - A run that ended because the provider failed (after its own retries) is rerun once; both
  *   records are kept and the first is marked superseded. Its cost still counts.
- * - If a run reports tokens but no cost, scheduling stops: the budget could not be enforced.
+ * - A run that reports tokens but no cost is treated as a provider failure (an upstream error
+ *   can be billed at $0, as OpenRouter does for a 502) and rerun once. If that happens 3 times,
+ *   scheduling stops: cost reporting may be broken, so the budget could not be enforced.
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
@@ -102,10 +104,12 @@ export async function runWithBudget<C, R extends BudgetedRecord>(o: BudgetedRunO
   let inFlight = 0;
   let stop: string | undefined;
   const fits = (extra: number) => spent + (inFlight + extra) * reserve <= o.budget;
+  let unpriced = 0;
+  const unpricedRun = (rec: R) => !o.dry && rec.inputTokens + rec.outputTokens > 0 && rec.costUsd === 0;
   const record = (rec: R) => {
     spent += rec.costUsd;
     appendFileSync(o.out, JSON.stringify(rec) + '\n');
-    if (!o.dry && rec.inputTokens + rec.outputTokens > 0 && rec.costUsd === 0) stop = 'a run reported tokens but no cost, so the budget cannot be enforced';
+    if (unpricedRun(rec) && ++unpriced >= 3) stop = `${unpriced} runs reported tokens but no cost, so the budget cannot be enforced`;
     o.onRecord?.(rec, spent);
   };
   const worker = async () => {
@@ -121,7 +125,8 @@ export async function runWithBudget<C, R extends BudgetedRecord>(o: BudgetedRunO
       try {
         const id = o.idOf(c);
         appendFileSync(startedLog, `${id}#1\n`);
-        const first = await o.run(c);
+        const run1 = await o.run(c);
+        const first = unpricedRun(run1) ? { ...run1, providerError: true } : run1;
         if (first.providerError && spent + first.costUsd + inFlight * reserve <= o.budget) {
           record({ ...first, attempt: 1, superseded: true });
           appendFileSync(startedLog, `${id}#2\n`);
