@@ -11,6 +11,8 @@
 
 - **Main run stopped by the runner after 34 runs.** The run `openai_gpt-oss-20b__06-fix-event-emitter__A__t1` reported tokens (1,097 input, 8 output) but a cost of $0, and the runner stopped as PROTOCOL.md requires ("a run reported tokens but no cost, so the budget cannot be enforced"). Its 3 other runs in flight finished and were recorded; 254 runs were not started. OpenRouter's generation record for that request (`gen-1791803661-Pf3OPlD0f5wgPMHre0yU`) shows the upstream provider returned HTTP 502 and OpenRouter charged $0 (`total_cost: 0`). The runner did not classify it as a provider error, so it is recorded as an arm A run that ended after 1 turn and reported `NONE`, and it is included in the analysis below. The main run was not resumed.
 - **Launch method.** The main run was started as a detached process (`setsid nohup`) instead of a tool-managed background command, so that a tool timeout could not kill it; the runner charges $0.30 for each run in flight when its process dies. The command and its arguments are the protocol's, unchanged.
+- **Not resumed:** the remaining budget was allocated to experiment 3. With 34 of 288 runs, no hypothesis of PROTOCOL-2.md is tested; the tables are descriptive only.
+- **Runner stop rule changed afterwards.** Commit 6b20b0b changed the runner so that a run billed $0 with tokens is rerun as a provider failure, and scheduling stops only after three such runs. A future resume would not stop on the same event.
 
 ## Analysis
 
