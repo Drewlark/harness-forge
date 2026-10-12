@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" width="900" height="480" role="img" aria-labelledby="title desc">
+  <title id="title">harness-forge architecture</title>
+  <desc id="desc">The session loop: build the request, call the model, run tool calls through policy hooks and permissions in an environment, append results, and when the model stops, run the harness's verifiers. Components plug into the loop as hooks, tools and prompt sections. Environments run the tools.</desc>
+  <style>
+    .bg { fill: #ffffff; }
+    .panel { fill: #f6f8fa; stroke: #d0d7de; }
+    .step { fill: #ffffff; stroke: #8c959f; }
+    .key { fill: #ddf4ff; stroke: #54aeff; }
+    .t { fill: #1f2328; font: 13px system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .h { font-weight: 600; font-size: 14px; }
+    .m { fill: #59636e; }
+    .line { stroke: #57606a; stroke-width: 1.5; fill: none; }
+    .dash { stroke: #8c959f; stroke-width: 1.25; fill: none; stroke-dasharray: 4 4; }
+    .head { fill: #57606a; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .panel { fill: #161b22; stroke: #30363d; }
+      .step { fill: #0d1117; stroke: #6e7681; }
+      .key { fill: #0c2d6b; stroke: #1f6feb; }
+      .t { fill: #e6edf3; }
+      .m { fill: #9198a1; }
+      .line { stroke: #9198a1; }
+      .dash { stroke: #6e7681; }
+      .head { fill: #9198a1; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="900" height="480"/>
+
+  <!-- Session loop -->
+  <rect class="panel" x="16" y="16" width="548" height="346" rx="10"/>
+  <text class="t h" x="36" y="44">Session loop</text>
+  <text class="t m" x="140" y="44">src/core/session.ts</text>
+
+  <rect class="step" x="64" y="62" width="480" height="40" rx="6"/>
+  <text class="t" x="80" y="87">1  Build the request: frozen prompt and tools, append-only transcript</text>
+
+  <rect class="step" x="64" y="122" width="480" height="40" rx="6"/>
+  <text class="t" x="80" y="147">2  Call the model (retry and fallback middleware, cost accounting)</text>
+
+  <rect class="step" x="64" y="182" width="480" height="40" rx="6"/>
+  <text class="t" x="80" y="207">3  Tool calls → policy hooks → permissions → run in the environment</text>
+
+  <rect class="step" x="64" y="242" width="480" height="40" rx="6"/>
+  <text class="t" x="80" y="267">4  Append results and any harness feedback; continue at 1</text>
+
+  <rect class="key" x="64" y="302" width="480" height="48" rx="6"/>
+  <text class="t" x="80" y="322">5  Model stops → the harness runs the verifiers (tests, checks, judge)</text>
+  <text class="t" x="98" y="340">pass → run ends <tspan font-weight="600">completed</tspan>  ·  fail → failures become feedback, back to 1</text>
+
+  <path class="line" d="M304,102 V120" marker-end="url(#arrow)"/>
+  <path class="line" d="M304,162 V180" marker-end="url(#arrow)"/>
+  <path class="line" d="M304,222 V240" marker-end="url(#arrow)"/>
+  <path class="line" d="M544,142 H556 V326 H546" marker-end="url(#arrow)"/>
+  <text class="t m" x="548" y="296" text-anchor="end">no tool calls</text>
+  <path class="line" d="M64,326 H40 V82 H62" marker-end="url(#arrow)"/>
+  <path class="line" d="M64,262 H40"/>
+
+  <!-- Components -->
+  <rect class="panel" x="584" y="16" width="300" height="346" rx="10"/>
+  <text class="t h" x="604" y="44">Components</text>
+  <text class="t m" x="604" y="64">hooks, tools, prompt sections; all optional</text>
+
+  <text class="t h" x="604" y="96">Autonomy</text>
+  <text class="t m" x="604" y="114">goal tracking, stop gate, stuck detector,</text>
+  <text class="t m" x="604" y="131">budgets, protected paths, outer loop</text>
+
+  <text class="t h" x="604" y="162">Context</text>
+  <text class="t m" x="604" y="180">epochs: mask → summarize → fresh handoff</text>
+
+  <text class="t h" x="604" y="211">Guardrails</text>
+  <text class="t m" x="604" y="229">permission rules, shell analysis, secrets</text>
+
+  <text class="t h" x="604" y="260">Orchestration</text>
+  <text class="t m" x="604" y="278">subagents, fan-out, best-of-N, judges</text>
+
+  <text class="t h" x="604" y="309">Telemetry and evals</text>
+  <text class="t m" x="604" y="327">journal, OpenTelemetry, pass@k, pass^k,</text>
+  <text class="t m" x="604" y="344">paired comparisons, ablations</text>
+
+  <path class="dash" d="M584,189 H566" marker-end="url(#arrow)"/>
+
+  <!-- Environment and overlays -->
+  <rect class="panel" x="16" y="382" width="868" height="82" rx="10"/>
+  <text class="t h" x="36" y="410">Environments</text>
+  <text class="t" x="150" y="410">memory · local · seatbelt (macOS) · bwrap (Linux) · docker · git worktree · auto</text>
+  <text class="t h" x="36" y="442">Overlays</text>
+  <text class="t" x="150" y="442">the same controls written out as Claude Code or Codex hooks, for use without this loop</text>
+  <path class="line" d="M304,362 V380" marker-end="url(#arrow)"/>
+</svg>
