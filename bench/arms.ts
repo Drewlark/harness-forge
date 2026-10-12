@@ -20,6 +20,8 @@ export const ARM_NAMES: Record<ArmId, string> = { A: 'bare', B: 'prompted', C: '
 
 export interface ArmParams {
   model: string;
+  /** The task as given to the agent, without the STATUS instruction (arm C's goal objective). */
+  objective: string;
   cwd: string;
   journal?: string;
   maxTurns: number;
@@ -47,10 +49,11 @@ export function armSpec(arm: ArmId, p: ArmParams): HarnessSpec {
   if (arm === 'B') return prompted;
   return {
     ...prompted,
-    verifiers: [{ name: 'tests', command: 'node test.mjs' }],
+    // 20 s matches the grading timeout; the verifier default (600 s) would outlast the time cap.
+    verifiers: [{ name: 'tests', command: 'node test.mjs', timeoutMs: 20_000 }],
     components: [
       ...base.components,
-      { use: 'autonomy/goal', with: { verifiers: ['tests'] } },
+      { use: 'autonomy/goal', with: { verifiers: ['tests'], objective: p.objective } },
       { use: 'autonomy/protected-paths', with: { patterns: ['test.mjs'], reason: 'test.mjs is the specification.' } },
       { use: 'autonomy/auto-continue' },
       { use: 'autonomy/stuck-detector' },

@@ -31,6 +31,8 @@ export interface OpenAICompatibleOptions {
   capabilities?: Partial<ModelCapabilities>;
   /** Use `max_completion_tokens` (OpenAI reasoning models) instead of `max_tokens`. */
   useMaxCompletionTokens?: boolean;
+  /** Extra fields for every request body, e.g. OpenRouter's `{ usage: { include: true } }`. */
+  extraBody?: Record<string, unknown>;
   client?: unknown;
 }
 
@@ -97,7 +99,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
         const details = m.content.flatMap((p) => (p.type === 'opaque' && p.provider === 'openai-compatible' && Array.isArray((p.data as any)?.reasoning_details) ? (p.data as any).reasoning_details : []));
-        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}), ...(details.length ? { reasoning_details: details } : {}) });
+        // content may be null only alongside tool calls; a reasoning-only turn sends an empty string.
+        messages.push({ role: 'assistant', content: text || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}), ...(details.length ? { reasoning_details: details } : {}) });
         continue;
       }
       if (m.role === 'system') {
@@ -139,7 +142,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (req.stopSequences?.length) body.stop = req.stopSequences;
     if (req.reasoning?.effort) body.reasoning_effort = req.reasoning.effort === 'xhigh' || req.reasoning.effort === 'max' ? 'high' : req.reasoning.effort;
     if (req.outputSchema && !req.tools.length) body.response_format = { type: 'json_schema', json_schema: { name: 'output', schema: req.outputSchema } };
-    Object.assign(body, req.providerOptions ?? {});
+    Object.assign(body, this.opts.extraBody ?? {}, req.providerOptions ?? {});
     return body;
   }
 
