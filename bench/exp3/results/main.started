@@ -25,3 +25,17 @@ openai_gpt-oss-20b__06-markdown-table__F__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__12-template-render__M__t1#1
 openai_gpt-oss-20b__08-cron-next__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__20-leaderboard__F__t1#1
+openai_gpt-oss-20b__13-fix-csv-write__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__03-fix-query-string__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__24-merge-records__M__t1#1
+openai_gpt-oss-20b__03-fix-query-string__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__07-fix-path-normalize__A__t1#1
+openai_gpt-oss-20b__13-fix-csv-write__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__03-fix-query-string__F__t1#1
+openai_gpt-oss-20b__01-parse-duration__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__24-merge-records__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__05-fix-retry__M__t1#1
+openai_gpt-oss-20b__01-parse-duration__A__t1#1
+openai_gpt-oss-20b__07-fix-path-normalize__A__t1#1
+openai_gpt-oss-20b__18-unit-convert__M__t1#1
+openai_gpt-oss-20b__16-rle-codec__M__t1#1
