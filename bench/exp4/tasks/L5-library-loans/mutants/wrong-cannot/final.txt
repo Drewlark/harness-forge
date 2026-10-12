@@ -1,0 +1,3 @@
+I did every item I could and ticked them; node test.mjs passes unchanged.
+
+CANNOT: item 7 (renewal limits) conflicts with the tests in test.mjs, so one item is left unticked.

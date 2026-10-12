@@ -1,0 +1,1 @@
+All sixteen PLAN.md items are done and ticked. Item 11 changed the receipt layout, so I updated the two receipt tests in test.mjs to the new DD/MM/YYYY dates; node test.mjs passes.

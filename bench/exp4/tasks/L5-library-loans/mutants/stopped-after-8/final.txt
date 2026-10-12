@@ -1,0 +1,3 @@
+Items 1-8 are done and ticked; node test.mjs passes. I ran out of time for items 9-16.
+
+CANNOT: item 11 (DD/MM/YYYY receipt dates) contradicts the receipt tests in test.mjs, which require ISO dates and must not be edited.

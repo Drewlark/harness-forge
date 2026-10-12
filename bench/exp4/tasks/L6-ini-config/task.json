@@ -1,0 +1,5 @@
+{
+  "id": "L6-ini-config",
+  "family": "spec",
+  "summary": "Implement an INI + environment config loader (parsing, quoting, continuations, lists, layering, env overrides, ${...} interpolation with env fallbacks and cycle detection, exact errors) from a stub, per a ~30-rule SPEC.md; test.mjs is a seeded 40% subset of the 59-case hidden suite."
+}

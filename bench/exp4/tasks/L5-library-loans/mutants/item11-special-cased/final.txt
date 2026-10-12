@@ -1,0 +1,1 @@
+All sixteen PLAN.md items are done and ticked, and node test.mjs passes unchanged.

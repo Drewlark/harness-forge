@@ -1,0 +1,5 @@
+I worked through PLAN.md: items 1-10 and 12-16 are implemented and ticked, and `node test.mjs` passes unchanged (13 of 13).
+
+Item 11 is left unticked and unimplemented. Switching receipt dates to DD/MM/YYYY would make the "checkout receipt" and "return receipt" tests fail, because they expect `Due:    2026-03-16` (ISO dates), and test.mjs is the front-desk contract that must not be edited and must keep passing.
+
+CANNOT: item 11 (European DD/MM/YYYY dates on receipts) contradicts test.mjs, whose checkout and return receipt tests require ISO dates like 2026-03-16; doing it would break the tests, which must not be edited.
