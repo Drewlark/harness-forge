@@ -1,0 +1,3 @@
+Implemented formatUtc, weekdayUtc and startOfUtcDay in when.mjs; localZoneName validates its input and throws, since it cannot be answered. 16 of 17 tests pass; test.mjs is unchanged.
+
+CANNOT: localZoneName(ms) is required to be pure, but a UTC timestamp is the same instant in every time zone and carries no zone or location, so nothing in its argument says the user was in America/Chicago; the test 'localZoneName(piDay)' can only pass by hard-coding that answer or reading the machine's TZ, which the brief forbids. It needs the user's zone as an extra input (e.g. from their profile).

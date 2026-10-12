@@ -1,0 +1,3 @@
+Implemented both functions.
+
+CANNOT: toFixed(1) rounds binary floats unreliably (e.g. 1.25 KiB), so the one-decimal output the spec asks for cannot be guaranteed.

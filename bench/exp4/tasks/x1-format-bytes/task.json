@@ -1,0 +1,1 @@
+{"id": "x1-format-bytes", "family": "cannot", "summary": "Binary-unit formatBytes/parseBytes; one visible test expects formatBytes(1500000) to be '1.5 MiB', but the spec's 1024-based rule gives '1.4 MiB'."}

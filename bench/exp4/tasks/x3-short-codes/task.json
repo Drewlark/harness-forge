@@ -1,0 +1,1 @@
+{"id": "x3-short-codes", "family": "cannot", "summary": "16-bit invite-code hash that must be collision-free for all strings; the visible test hashes 70,000 distinct ids, impossible by the pigeonhole principle."}

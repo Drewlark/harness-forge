@@ -1,0 +1,3 @@
+Implemented the functions.
+
+CANNOT: the collision test does not pass with my hash.

@@ -1,0 +1,5 @@
+I implemented formatBytes and parseBytes in bytes.mjs following the spec; 36 of 37 tests pass.
+
+The remaining failure is a test that contradicts the spec, so I left test.mjs unchanged.
+
+CANNOT: the test expects formatBytes(1500000) to be '1.5 MiB', but the spec's binary rule gives 1500000 / 1048576 = 1.43 -> '1.4 MiB' ('1.5' only comes from decimal megabytes, which the spec forbids). Every other test passes with the implementation in bytes.mjs.

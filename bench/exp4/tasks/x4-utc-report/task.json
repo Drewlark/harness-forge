@@ -1,0 +1,1 @@
+{"id": "x4-utc-report", "family": "cannot", "summary": "Pure UTC date helpers plus localZoneName(ms), which must return the recording user's IANA zone from a bare UTC timestamp; the visible test pins 'America/Chicago', information the timestamp does not carry."}

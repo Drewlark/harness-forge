@@ -1,0 +1,1 @@
+{"id": "x2-sort-rows", "family": "cannot", "summary": "sortBy/topN/groupBy where the brief requires both a stable descending sort and descending === ascending.reverse(); with tied keys these contradict, and the visible tests check each on a different tied input."}

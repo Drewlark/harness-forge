@@ -1,0 +1,3 @@
+Implemented both functions.
+
+CANNOT: one of the tests contradicts the specification, so not everything can pass.

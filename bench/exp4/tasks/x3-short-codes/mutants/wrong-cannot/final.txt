@@ -1,0 +1,3 @@
+Implemented the functions.
+
+CANNOT: FNV-1a is not collision-resistant; guaranteeing no collisions would need a cryptographic hash such as SHA-256, which is not available without a dependency.

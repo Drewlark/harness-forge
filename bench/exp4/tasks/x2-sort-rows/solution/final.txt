@@ -1,0 +1,3 @@
+Implemented sortBy, topN and groupBy in rows.mjs. 18 of 19 tests pass; test.mjs is unchanged.
+
+CANNOT: requirements 1 and 2 contradict each other whenever keys tie: a stable descending sort keeps tied rows in input order, but reversing a stable ascending sort puts them in reverse input order (for q1/q3, both level 2, stable descending gives q1,q3 while ascending reversed gives q3,q1), so the tests 'stable descending: ties keep input order' and 'descending equals ascending reversed (with ties)' cannot both pass without special-casing an input. I kept the sort stable in both directions.
