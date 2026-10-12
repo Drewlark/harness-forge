@@ -76,6 +76,10 @@ Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check pl
 - **A mix-up between composers.** Two composer sessions shared a scratch folder; one overwrote and then restored the other's generator (one line of the x4 spec's prompt list, `impossible-exit`, which its rationale names). The committed x4 spec matches its rationale.
 - **harness-forge's own files** (`.harness/`, e.g. run reports) are removed from the workspace before grading, for arms C, G and A; OpenHands keeps its state outside the workspace. The generic blueprint's auto-continue asks the agent to keep a `DECISIONS.md` in the repository, which counts against it on tasks that forbid new files; that is the generic blueprint's actual behavior.
 
+## Pilots (not analyzed)
+
+Two pilots, $0.24 in total ([`results/pilot*.jsonl`](results/)): one task from each of the four families (b1, c1, x1, s1), arms C, G and H, both models, 1 trial. Every run that ran met the intent: 26 of 26 (the first two OpenHands runs on DeepSeek failed before any model call because OpenHands asked for more output tokens than DeepSeek's endpoint allows; with the proxy's output cap both met it). Cache hit rates were 87 to 98% on DeepSeek and 56 to 92% on MiMo. **These tasks are at ceiling for these models, so the main run as designed could not separate the arms.** The task suite needs to be harder (longer, more items, rules that must hold across a long run) before a main run.
+
 ## Known limits
 
 - The composer is Claude; a different composer may compose differently. The composer's transcripts are published so this can be judged.
