@@ -3,6 +3,11 @@
  *
  * Covers OpenAI, OpenRouter, Together, Groq, Fireworks, vLLM, Ollama, LM Studio,
  * and Gemini's OpenAI-compatible endpoint via `baseURL`.
+ *
+ * OpenRouter specifics: the cost it reports per request (`usage.cost`) is passed through as
+ * `Usage.costUsd`, so budgets work for any model it serves; and `reasoning_details` are kept
+ * as an opaque part and sent back on the assistant message, which reasoning models need in
+ * order to continue across tool calls.
  */
 import type {
   ContentPart,
@@ -91,7 +96,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
             const c = p as Extract<ContentPart, { type: 'tool_call' }>;
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
-        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+        const details = m.content.flatMap((p) => (p.type === 'opaque' && p.provider === 'openai-compatible' && Array.isArray((p.data as any)?.reasoning_details) ? (p.data as any).reasoning_details : []));
+        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}), ...(details.length ? { reasoning_details: details } : {}) });
         continue;
       }
       if (m.role === 'system') {
@@ -187,7 +193,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     const content: ContentPart[] = [];
     const msg = choice?.message ?? {};
-    if (msg.reasoning_content) content.push({ type: 'thinking', text: msg.reasoning_content });
+    const reasoningText = msg.reasoning_content ?? msg.reasoning;
+    if (reasoningText) content.push({ type: 'thinking', text: reasoningText });
+    if (Array.isArray(msg.reasoning_details) && msg.reasoning_details.length) content.push({ type: 'opaque', provider: 'openai-compatible', data: { reasoning_details: msg.reasoning_details } });
     if (msg.content) content.push({ type: 'text', text: msg.content });
     for (const tc of msg.tool_calls ?? []) {
       let input: unknown = {};
@@ -209,6 +217,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         outputTokens: usage?.completion_tokens ?? 0,
         cacheReadTokens: usage?.prompt_tokens_details?.cached_tokens ?? 0,
         reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
+        ...(typeof usage?.cost === 'number' ? { costUsd: usage.cost } : {}),
       },
       raw: choice,
     };

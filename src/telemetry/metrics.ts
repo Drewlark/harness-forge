@@ -22,6 +22,9 @@
 import type { AgentEvent, AgentEventSink, RunStatus, Usage } from '../core/types.ts';
 import { cacheHitRate, summarizeLatency, type LatencySummary } from './util.ts';
 
+/** Token counters (cost is tracked separately). */
+type TokenUsage = Required<Omit<Usage, 'costUsd'>>;
+
 export interface ToolMetrics {
   calls: number;
   errors: number;
@@ -89,7 +92,7 @@ interface MutableSession {
   epochs: number;
   modelCalls: number;
   sideCalls: number;
-  usage: Required<Usage>;
+  usage: TokenUsage;
   costUsd: number;
   models: Set<string>;
   modelLatency: number[];
@@ -105,7 +108,7 @@ interface MutableSession {
   degraded: number;
 }
 
-function emptyUsage(): Required<Usage> {
+function emptyUsage(): TokenUsage {
   return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 };
 }
 
@@ -333,7 +336,7 @@ export class MetricsCollector {
   }
 }
 
-function addUsage(t: Required<Usage>, u: Partial<Usage> | undefined): void {
+function addUsage(t: TokenUsage, u: Partial<Usage> | undefined): void {
   if (!u) return;
   t.inputTokens += u.inputTokens ?? 0;
   t.outputTokens += u.outputTokens ?? 0;

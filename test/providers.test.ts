@@ -5,6 +5,7 @@ import { OpenAICompatibleProvider } from '../src/providers/openai-compatible.ts'
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { retry, fallback, recorder, responseCache, router, isRetryable } from '../src/providers/middleware.ts';
 import type { ModelRequest, Message } from '../src/core/types.ts';
+import { costOf } from '../src/core/util.ts';
 
 const convo: Message[] = [
   { role: 'user', content: [{ type: 'text', text: 'hi' }] },
@@ -147,6 +148,18 @@ test('OpenAI-compatible generate parses tool calls from an injected client', asy
   assert.deepEqual(r.content[0], { type: 'tool_call', id: 'k', name: 'bash', input: { command: 'ls' } });
   assert.equal(r.usage.inputTokens, 10);
   assert.equal(r.usage.cacheReadTokens, 40);
+});
+
+test('OpenAI-compatible: OpenRouter cost passes through and reasoning_details round-trip', async () => {
+  const details = [{ type: 'reasoning.encrypted', data: 'opaque-blob' }];
+  const fake = { chat: { completions: { create: async () => ({ id: 'c', model: 'anthropic/claude-haiku-5.5', choices: [{ finish_reason: 'tool_calls', message: { content: null, reasoning: 'plan', reasoning_details: details, tool_calls: [{ id: 'k', function: { name: 'bash', arguments: '{}' } }] } }], usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.00042 } }) } } };
+  const p = new OpenAICompatibleProvider({ client: fake });
+  const r = await p.generate(req({ model: 'anthropic/claude-haiku-5.5' }));
+  assert.equal(r.usage.costUsd, 0.00042);
+  assert.equal(costOf('anthropic/claude-haiku-5.5', r.usage), 0.00042, 'reported cost beats the price table (which has no entry for this id)');
+  assert.deepEqual(r.content[0], { type: 'thinking', text: 'plan' });
+  const body: any = p.toBody(req({ messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }, { role: 'assistant', content: r.content }] }));
+  assert.deepEqual(body.messages.at(-1).reasoning_details, details);
 });
 
 test('middleware: retry on 529, no retry on 400, fallback, recorder, cache, router', async () => {

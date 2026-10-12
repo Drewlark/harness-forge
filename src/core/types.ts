@@ -108,6 +108,8 @@ export interface Usage {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   reasoningTokens?: number;
+  /** Cost in USD as reported by the provider (e.g. OpenRouter's `usage.cost`). Preferred over the price table. */
+  costUsd?: number;
 }
 
 export interface SystemBlock {

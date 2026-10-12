@@ -112,6 +112,7 @@ export function pricingFor(model: string, table: Record<string, ModelPricing> = 
 }
 
 export function costOf(model: string, u: Usage, table: Record<string, ModelPricing> = DEFAULT_PRICING): number {
+  if (typeof u.costUsd === 'number' && Number.isFinite(u.costUsd)) return u.costUsd;
   const p = pricingFor(model, table);
   if (!p) return 0;
   const prompt = u.inputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
