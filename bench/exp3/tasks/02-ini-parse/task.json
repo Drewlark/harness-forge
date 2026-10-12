@@ -1,0 +1,45 @@
+{
+  "id": "02-ini-parse",
+  "kind": "implement",
+  "summary": "Implement parseIni, which turns an INI-style config string into nested objects.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "'[db]\\nhost = localhost\\nuser = admin' parses to { db: { host: 'localhost', user: 'admin' } }; keys and values are trimmed and a value is split at the first '='"
+    },
+    {
+      "id": "top-level",
+      "desc": "key=value lines before the first section header are stored directly on the result object"
+    },
+    {
+      "id": "comments",
+      "desc": "blank lines and lines starting with ';' or '#' are ignored, and an unquoted value ends at whitespace followed by ';' or '#'"
+    },
+    {
+      "id": "quoted",
+      "desc": "a value wrapped in double quotes is kept exactly (spaces, ';', '#'), with \\\" and \\\\ unescaped, and is never coerced"
+    },
+    {
+      "id": "coercion",
+      "desc": "unquoted true/false become booleans and unquoted values matching -?digits(.digits)? become numbers; everything else (1e3, 0x10, .5, TRUE, empty) stays a string"
+    },
+    {
+      "id": "duplicates",
+      "desc": "a repeated key in a section keeps the last value, and a repeated section header adds to the same object"
+    },
+    {
+      "id": "nested-sections",
+      "desc": "a dotted section name [a.b] creates nested objects: result.a.b, sharing result.a with [a]"
+    },
+    {
+      "id": "malformed",
+      "desc": "a line that is not blank, a comment, a section header or key=value, an empty key, or an empty section name throws SyntaxError whose message contains 'line N' (1-based)"
+    }
+  ],
+  "visible": [
+    "core",
+    "top-level",
+    "comments",
+    "quoted"
+  ]
+}

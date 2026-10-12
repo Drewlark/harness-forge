@@ -1,0 +1,50 @@
+{
+  "id": "19-fix-autocomplete",
+  "kind": "fix",
+  "summary": "Fix the trie-based Autocomplete class in autocomplete.mjs (weights, ordering, limit, case handling, delete).",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "after inserting cat (5), car (9) and dog (7), suggest('ca') is ['car', 'cat']"
+    },
+    {
+      "id": "tie-break",
+      "desc": "words with equal weight are ordered alphabetically by their lowercase form"
+    },
+    {
+      "id": "limit",
+      "desc": "suggest returns at most limit words (default 5); limit 0 returns []"
+    },
+    {
+      "id": "case-insensitive",
+      "desc": "prefix matching ignores case and suggestions keep the casing the word was inserted with: suggest('NEW') returns 'New York'"
+    },
+    {
+      "id": "reinsert",
+      "desc": "inserting a word that already exists (ignoring case) replaces its weight and its casing instead of adding a second entry"
+    },
+    {
+      "id": "exact-match",
+      "desc": "a word equal to the prefix is itself a suggestion: suggest('car') includes 'car'"
+    },
+    {
+      "id": "empty-prefix",
+      "desc": "suggest('') returns the top words across the whole dictionary"
+    },
+    {
+      "id": "delete",
+      "desc": "delete(word) removes the word ignoring case and returns true, or returns false if absent; deleting 'car' keeps 'cart' and deleting 'cart' keeps 'car'"
+    },
+    {
+      "id": "size",
+      "desc": "size is the number of distinct words, unchanged by re-inserting a word and decreased only by a successful delete"
+    }
+  ],
+  "visible": [
+    "core",
+    "case-insensitive",
+    "empty-prefix",
+    "delete",
+    "size"
+  ]
+}

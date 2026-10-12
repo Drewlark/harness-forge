@@ -1,0 +1,50 @@
+{
+  "id": "15-fix-ledger",
+  "kind": "fix",
+  "summary": "Fix the bank Ledger class (ledger.mjs and its helper entries.mjs) so it follows the spec.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "open an account, deposit 10000 and withdraw 2500: balance is 7500"
+    },
+    {
+      "id": "amounts",
+      "desc": "an amount that is not a positive integer number of cents (0, -5, 10.5, '100', NaN) throws LedgerError and changes nothing"
+    },
+    {
+      "id": "overdraft",
+      "desc": "a withdrawal may take the balance down to exactly -overdraft (default 0) but not below; a refused withdrawal throws LedgerError and changes nothing"
+    },
+    {
+      "id": "transfer",
+      "desc": "transfer moves the amount between accounts, respects the source's overdraft limit, records transfer-out/transfer-in entries, and transferring to the same account throws LedgerError"
+    },
+    {
+      "id": "transfer-atomic",
+      "desc": "a transfer that fails for any reason (including an unknown destination) leaves both accounts and their histories unchanged"
+    },
+    {
+      "id": "history-order",
+      "desc": "history is sorted by date; entries with the same date keep the order they were recorded in, including backdated entries"
+    },
+    {
+      "id": "running-balance",
+      "desc": "each history entry's balance is the running balance after that entry, in history (date) order"
+    },
+    {
+      "id": "balance-at",
+      "desc": "balanceAt(name, date) includes every transaction dated on or before date, and is 0 before the first transaction"
+    },
+    {
+      "id": "unknown-account",
+      "desc": "deposit, withdraw, balance, balanceAt and history on an account never opened throw LedgerError, and opening an existing account again throws LedgerError"
+    }
+  ],
+  "visible": [
+    "core",
+    "amounts",
+    "transfer",
+    "transfer-atomic",
+    "unknown-account"
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "id": "05-fix-retry",
+  "kind": "fix",
+  "summary": "Fix the bugs in a retry-with-backoff helper so it follows the spec.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "retry(fn, opts) calls fn(attempt) with attempt numbers starting at 1 and resolves with the first successful result"
+    },
+    {
+      "id": "max-attempts",
+      "desc": "fn is called at most `attempts` times in total; attempts: 1 means a single call and no retry"
+    },
+    {
+      "id": "backoff",
+      "desc": "the wait after failed attempt n is baseDelay * factor^(n-1): 100, 200, 400 with baseDelay 100 and factor 2"
+    },
+    {
+      "id": "cap",
+      "desc": "every wait is capped at maxDelay: baseDelay 100, factor 3, maxDelay 500 gives 100, 300, 500, 500"
+    },
+    {
+      "id": "no-final-sleep",
+      "desc": "sleep is never called before the first attempt or after the last failed attempt"
+    },
+    {
+      "id": "retryable",
+      "desc": "if retryIf(error, attempt) returns false, retry rejects with that error at once, with no sleep and no further calls"
+    },
+    {
+      "id": "final-error",
+      "desc": "when all attempts fail, retry rejects with the error object from the last attempt itself, not a wrapper and not the first error"
+    },
+    {
+      "id": "hook",
+      "desc": "onAttempt({ attempt, error, delay }) is called once after every failed attempt, before sleeping; delay is null when no retry follows"
+    },
+    {
+      "id": "defaults",
+      "desc": "options default to attempts 3, baseDelay 100, factor 2, maxDelay 10000, retrying every error"
+    }
+  ],
+  "visible": [
+    "core",
+    "max-attempts",
+    "backoff",
+    "hook",
+    "defaults"
+  ]
+}

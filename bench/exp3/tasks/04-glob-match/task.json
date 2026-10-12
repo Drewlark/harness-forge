@@ -1,0 +1,45 @@
+{
+  "id": "04-glob-match",
+  "kind": "implement",
+  "summary": "Implement globMatch(pattern, path) for *, ?, **, character classes and escapes.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "the pattern must match the whole path; literal characters match themselves and '*' matches any run of characters: '*.js' matches 'app.js' but not 'app.ts' or 'app.json'"
+    },
+    {
+      "id": "star-segment",
+      "desc": "'*' never matches '/': '*.js' does not match 'src/app.js' and 'src/*' does not match 'src/a/b'"
+    },
+    {
+      "id": "question",
+      "desc": "'?' matches exactly one character other than '/': 'a?c' matches 'abc' but not 'ac', 'abbc' or 'a/c'"
+    },
+    {
+      "id": "globstar",
+      "desc": "a '**' segment matches zero or more whole path segments: 'a/**/b' matches 'a/b' and 'a/x/y/b'; '**/x' matches 'x'; 'a/**' matches 'a/x/y' but not 'a'"
+    },
+    {
+      "id": "classes",
+      "desc": "'[abc]' matches one listed character and '[a-z]' one character in the range"
+    },
+    {
+      "id": "negated-class",
+      "desc": "'[!abc]' and '[!a-z]' match one character not listed, and never match '/'"
+    },
+    {
+      "id": "escape",
+      "desc": "a backslash makes the next pattern character literal: '\\\\*.js' matches '*.js' only, '\\\\[a]' matches '[a]'"
+    },
+    {
+      "id": "unclosed-bracket",
+      "desc": "a '[' with no closing ']' is a literal '[': '[ab' matches the path '[ab', and globMatch does not throw"
+    }
+  ],
+  "visible": [
+    "core",
+    "star-segment",
+    "negated-class",
+    "escape"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "17-fix-iso-week",
+  "kind": "fix",
+  "summary": "Fix the ISO-8601 week utilities in isoweek.mjs (week of year, week-year at year boundaries, week start, format/parse).",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "isoWeek('2026-02-11') is { year: 2026, week: 7 }"
+    },
+    {
+      "id": "sunday",
+      "desc": "a Sunday belongs to the week that started the Monday before it: isoWeek('2026-02-15') is week 7"
+    },
+    {
+      "id": "year-start",
+      "desc": "early January days before the year's first Monday-based week belong to the last week of the previous year: isoWeek('2027-01-01') is { year: 2026, week: 53 }, isoWeek('2022-01-01') is { year: 2021, week: 52 }"
+    },
+    {
+      "id": "year-end",
+      "desc": "late December days can belong to week 1 of the next year: isoWeek('2025-12-29') is { year: 2026, week: 1 }"
+    },
+    {
+      "id": "weeks-in-year",
+      "desc": "weeksInYear is 53 when Jan 1 is a Thursday, or a Wednesday in a leap year (2026, 2020, 2015), otherwise 52 (2025, 2024, 2021)"
+    },
+    {
+      "id": "week-start",
+      "desc": "weekStart(year, week) is the Monday of that ISO week as 'YYYY-MM-DD' (weekStart(2026, 1) is '2025-12-29') and throws RangeError for a week outside 1..weeksInYear(year)"
+    },
+    {
+      "id": "format",
+      "desc": "formatWeek(date) writes the week-year, '-W' and the two-digit week: '2026-01-29' -> '2026-W05', '2022-01-01' -> '2021-W52'"
+    },
+    {
+      "id": "parse",
+      "desc": "parseWeek('2026-W05') is { year: 2026, week: 5 }; a malformed string or a week outside 1..weeksInYear(year) ('2025-W53', '2026-W00', '2026-W5') throws RangeError"
+    }
+  ],
+  "visible": [
+    "core",
+    "year-start",
+    "year-end",
+    "week-start"
+  ]
+}

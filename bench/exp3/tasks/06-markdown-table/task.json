@@ -1,0 +1,45 @@
+{
+  "id": "06-markdown-table",
+  "kind": "implement",
+  "summary": "Implement markdownTable(rows, options), which renders objects as an aligned Markdown table.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "rows of string values whose lengths equal their header become a header line, a dash separator line and one line per row, each '| a | b |', joined with '\\n'"
+    },
+    {
+      "id": "column-order",
+      "desc": "columns are the union of keys in order of first appearance across rows; options.columns overrides the order and selects a subset"
+    },
+    {
+      "id": "padding",
+      "desc": "every cell is padded with spaces to the column width: the longest of header and cells, at least 3; the separator has that many dashes"
+    },
+    {
+      "id": "alignment",
+      "desc": "options.align sets 'left' (':---', pad right), 'right' ('---:', pad left) or 'center' (':-:', extra space on the right) per column"
+    },
+    {
+      "id": "numeric",
+      "desc": "a column whose present values are all numbers is right-aligned by default; a mixed column stays default; options.align overrides"
+    },
+    {
+      "id": "missing",
+      "desc": "a null or undefined value, or a missing key, renders as an empty (padded) cell"
+    },
+    {
+      "id": "escape",
+      "desc": "'|' in a header or cell is written as '\\\\|', and the column width counts the backslash"
+    },
+    {
+      "id": "empty",
+      "desc": "no rows and no options.columns gives ''; no rows with options.columns gives just the header and separator lines"
+    }
+  ],
+  "visible": [
+    "core",
+    "alignment",
+    "missing",
+    "empty"
+  ]
+}

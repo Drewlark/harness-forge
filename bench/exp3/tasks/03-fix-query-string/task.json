@@ -1,0 +1,45 @@
+{
+  "id": "03-fix-query-string",
+  "kind": "fix",
+  "summary": "Fix the bugs in a query-string parse/stringify module so it follows the spec.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "parse('a=1&b=two') is { a: '1', b: 'two' } and stringify({ a: '1', b: 'two' }) is 'a=1&b=two'"
+    },
+    {
+      "id": "pairs",
+      "desc": "parse ignores a leading '?', skips empty segments, splits at the first '=', and gives '' to a key without '='"
+    },
+    {
+      "id": "repeated",
+      "desc": "a key that appears more than once parses to an array of its values in order: 'a=1&a=2&a=3' -> { a: ['1','2','3'] }"
+    },
+    {
+      "id": "brackets",
+      "desc": "a key ending in '[]' has the brackets removed and always parses to an array, even with one value: 'a[]=1' -> { a: ['1'] }"
+    },
+    {
+      "id": "decoding",
+      "desc": "parse turns '+' into a space and then percent-decodes keys and values: 'q=a+b%2Bc' -> { q: 'a b+c' }"
+    },
+    {
+      "id": "bad-percent",
+      "desc": "a key or value with an invalid percent sequence is kept as is (after '+' -> space) instead of throwing: 'x=100%' -> { x: '100%' }"
+    },
+    {
+      "id": "stringify-values",
+      "desc": "stringify writes array values as repeated key=value pairs in array order, skips null/undefined values and empty arrays, and converts numbers and booleans with String()"
+    },
+    {
+      "id": "stringify-encoding",
+      "desc": "stringify encodes keys and values with encodeURIComponent, except that a space is written as '+': { 'a b': 'x&y=z' } -> 'a+b=x%26y%3Dz'"
+    }
+  ],
+  "visible": [
+    "core",
+    "pairs",
+    "decoding",
+    "bad-percent"
+  ]
+}

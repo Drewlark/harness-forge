@@ -1,0 +1,50 @@
+{
+  "id": "14-argv-parse",
+  "kind": "implement",
+  "summary": "Implement parseArgs(argv, spec): parse command-line arguments against an option spec.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "parseArgs(['--verbose', 'in.txt'], spec) sets options.verbose to true and positionals to ['in.txt']"
+    },
+    {
+      "id": "value-forms",
+      "desc": "a string option takes its value as --name=value or --name value; --name= gives '', --name=a=b gives 'a=b', and the next argument is the value even if it starts with '-'"
+    },
+    {
+      "id": "short",
+      "desc": "a short alias works: -v sets the boolean option, -o out.txt sets the string option from the next argument"
+    },
+    {
+      "id": "combined",
+      "desc": "short flags can be grouped: -vq is -v -q; a string option in a group takes the rest of the group as its value (-vofile) or, if it is last, the next argument (-vo file)"
+    },
+    {
+      "id": "negation",
+      "desc": "--no-<name> sets a boolean option to false, overriding a true default"
+    },
+    {
+      "id": "terminator",
+      "desc": "'--' ends option parsing (everything after it is positional, '--' itself is dropped), and a lone '-' is a positional"
+    },
+    {
+      "id": "unknown",
+      "desc": "an unknown option throws ArgError with message 'unknown option: <opt>' (--foo, -x, the x in -vx, and --no-<name> for a non-boolean or unknown name)"
+    },
+    {
+      "id": "missing-value",
+      "desc": "a string option at the end of argv with no value throws ArgError with message 'missing value: <name>' (long option name)"
+    },
+    {
+      "id": "defaults",
+      "desc": "options not given take their default; a boolean without a default is false; a string option without a default and not given is not a key of options; a repeated option keeps the last value"
+    }
+  ],
+  "visible": [
+    "core",
+    "value-forms",
+    "short",
+    "negation",
+    "terminator"
+  ]
+}

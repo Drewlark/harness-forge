@@ -1,0 +1,45 @@
+{
+  "id": "07-fix-path-normalize",
+  "kind": "fix",
+  "summary": "Fix the bugs in a POSIX path normalize/join/relative module so it follows the spec.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "normalize removes '.' segments and resolves '..' against the previous segment: '/a/b/../c/./d' -> '/a/c/d'"
+    },
+    {
+      "id": "duplicate-slashes",
+      "desc": "runs of slashes collapse to one: 'a//b///c' -> 'a/b/c', '//a' -> '/a'"
+    },
+    {
+      "id": "above-root",
+      "desc": "in an absolute path, '..' at the root is dropped: '/../a' -> '/a', '/..' -> '/'"
+    },
+    {
+      "id": "relative-dotdot",
+      "desc": "in a relative path, '..' that cannot be resolved is kept at the front: '../a/../../b' -> '../../b', 'a/../..' -> '..'"
+    },
+    {
+      "id": "trailing-slash",
+      "desc": "a trailing slash in the input is kept in the output: '/a/b/' -> '/a/b/', 'a/b/../' -> 'a/', and '/' stays '/'"
+    },
+    {
+      "id": "empty",
+      "desc": "an empty result is '.': normalize('') -> '.', normalize('a/..') -> '.', normalize('./.') -> '.'"
+    },
+    {
+      "id": "join",
+      "desc": "join skips empty arguments, joins the rest with '/' and normalizes; a later absolute part does not reset the path: join('/a', '/b') -> '/a/b'; join() -> '.'"
+    },
+    {
+      "id": "relative",
+      "desc": "relative(from, to) compares whole segments ('/a/bc' vs '/a/b' -> '../bc'), gives '.' for equal paths, and throws TypeError if one path is absolute and the other relative"
+    }
+  ],
+  "visible": [
+    "core",
+    "duplicate-slashes",
+    "relative-dotdot",
+    "relative"
+  ]
+}

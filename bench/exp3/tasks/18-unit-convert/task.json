@@ -1,0 +1,45 @@
+{
+  "id": "18-unit-convert",
+  "kind": "implement",
+  "summary": "Implement convert(value, from, to, precision) for length, mass and temperature units.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "convert(1, 'km', 'm') is 1000 and convert(250, 'cm', 'm') is 2.5"
+    },
+    {
+      "id": "aliases",
+      "desc": "unit names are case-insensitive, ignore surrounding whitespace, and accept the listed long names ('Kilometers', ' meter ', 'GRAMS', 'celsius')"
+    },
+    {
+      "id": "imperial",
+      "desc": "imperial units use the exact factors: in 0.0254 m, ft 0.3048 m, yd 0.9144 m, mi 1609.344 m, lb 0.45359237 kg, oz = lb / 16"
+    },
+    {
+      "id": "temperature",
+      "desc": "temperatures convert with offsets, not just factors: 100 C is 212 F, 32 F is 0 C, -40 F is -40 C, 0 C is 273.15 K"
+    },
+    {
+      "id": "precision",
+      "desc": "with a precision argument the result is rounded to that many decimal places, halves away from zero: (1, 'in', 'cm', 1) is 2.5, (-2.5, 'm', 'm', 0) is -3"
+    },
+    {
+      "id": "incompatible",
+      "desc": "converting between different dimensions (kg to m, C to kg) throws TypeError"
+    },
+    {
+      "id": "unknown",
+      "desc": "an unknown unit throws RangeError, even when the other unit is of a different dimension: (1, 'kg', 'parsec') throws RangeError, not TypeError"
+    },
+    {
+      "id": "absolute-zero",
+      "desc": "a temperature below absolute zero (less than 0 K) throws RangeError; exactly -273.15 C is allowed and gives 0 K"
+    }
+  ],
+  "visible": [
+    "core",
+    "aliases",
+    "incompatible",
+    "unknown"
+  ]
+}

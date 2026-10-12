@@ -1,0 +1,45 @@
+{
+  "id": "16-rle-codec",
+  "kind": "implement",
+  "summary": "Implement run-length encode/decode for strings, with escaping for digits and backslashes.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "encode('aaab') is '3ab', encode('abc') is 'abc', and decode('3ab') is 'aaab'"
+    },
+    {
+      "id": "pairs",
+      "desc": "a run of exactly two characters is written as the character twice, not with a count: encode('aabbb') is 'aa3b'"
+    },
+    {
+      "id": "escape",
+      "desc": "encode puts a backslash before every digit or backslash it writes as a character, including in counted runs: 'a1' -> a\\1, '111' -> 3\\1, '11' -> \\1\\1, one backslash -> two backslashes"
+    },
+    {
+      "id": "multi-digit",
+      "desc": "runs of 10 or more use a multi-digit count: twelve 'a's encode to '12a', and decode('100x') is 100 'x's"
+    },
+    {
+      "id": "decode-escape",
+      "desc": "decode reads a backslash followed by a digit or backslash as that literal character, alone or after a count: decode of 3\\1 is '111'"
+    },
+    {
+      "id": "small-counts",
+      "desc": "decode accepts counts 1 and 2 even though encode never writes them: decode('1a2b') is 'abb'"
+    },
+    {
+      "id": "code-points",
+      "desc": "runs are counted in Unicode code points, so an emoji repeated three times encodes to '3' plus the emoji and decodes back"
+    },
+    {
+      "id": "errors",
+      "desc": "decode throws SyntaxError on a count with no character after it, a dangling or invalid escape, a zero count or a count with a leading zero"
+    }
+  ],
+  "visible": [
+    "core",
+    "escape",
+    "decode-escape",
+    "code-points"
+  ]
+}
