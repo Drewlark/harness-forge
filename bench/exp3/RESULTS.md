@@ -121,3 +121,91 @@ Each unit is one (model, task) pair. "Better/worse/tie" counts units where the s
 | 23-fix-order-workflow | 0/4 | 0/4 | 0/4 |
 | 24-merge-records | 1/4 | 0/4 | 0/4 |
 
+
+# Stage 2
+
+*Generated from [`results/stage2.jsonl`](results/stage2.jsonl) by [`analyze.ts`](analyze.ts) on 2026-10-12. Design: "Stage 2 plan" in [`PROTOCOL.md`](PROTOCOL.md).*
+
+**Commands** (code at commit ffdfcd0, Node 24.11.1):
+
+```
+node bench/exp3/run.ts --models qwen/qwen3-coder-30b-a3b-instruct,openai/gpt-oss-20b --arms M,E,F --tasks 01-parse-duration,02-ini-parse,03-fix-query-string,05-fix-retry,07-fix-path-normalize,10-next-version,11-fix-inventory,12-template-render,13-fix-csv-write,16-rle-codec,17-fix-iso-week,19-fix-autocomplete,20-leaderboard,21-fix-sliding-window,23-fix-order-workflow,24-merge-records --trials 1 --concurrency 6 --routing '{"ignore":["Darkbloom"]}' --python /tmp/msa/bin/python --budget 2.5 --out bench/exp3/results/stage2.jsonl
+# then the same command with --trials 2, stopped early (deviation 9)
+node bench/exp3/analyze.ts bench/exp3/results/stage2.jsonl
+```
+
+**Runs and cost.** 130 recorded runs: trial 1 of all 96 cells (finished, $1.2176) and 34 trial-2 runs (M 10, E 13, F 11). Recorded cost $1.9213. Two runs in flight when the runner was stopped are not recorded and their cost is not included (at most $0.20 each by the per-run cap).
+
+**Deviations.** Deviation 9 in [`PROTOCOL.md`](PROTOCOL.md): stopped by the user after trial 1 of every cell and 34 trial-2 runs, to redirect budget; each unit's value is the mean of its recorded trials, so units have 1 or 2 trials.
+
+**Primary result.** F (harness-forge `autonomous-coding` with the stage 2 changes) vs M (mini-swe-agent) on full-spec pass over the 16 test tasks and both models (32 units): 12.5% (M) vs 57.8% (F), difference +45.3 percentage points, 95% bootstrap CI [+28.1, +62.5], sign test p < 0.0001 (16 units better, 0 worse, 16 tied). **Significant.** Both stage 2 arms ran under the changed routing (Darkbloom excluded), and this is a result on held-out tasks after changes made on dev tasks.
+
+**Stage 1 F vs stage 2 F, full-spec pass on the 16 test tasks.** Descriptive only: the conditions (routing) and the harness code differ, and the runs were made at different times. Rate is the mean over the 16 tasks of each task's mean over recorded trials.
+
+| Model | Stage 1 F | Stage 2 F |
+|---|---|---|
+| qwen/qwen3-coder-30b-a3b-instruct | 15.6% (5/32 runs) | 31.3% (7/22 runs) |
+| openai/gpt-oss-20b | 15.6% (5/32 runs) | 84.4% (18/21 runs) |
+
+## Stage 2 analysis output
+
+Runs: 130. Models: openai/gpt-oss-20b, qwen/qwen3-coder-30b-a3b-instruct. Tasks: 16. Total cost: $1.9213, including 0 superseded attempt(s).
+
+Data checks: 0 run(s) ended in a provider or driver error; 0 grading failure(s); 0 run(s) changed test.mjs (restored before grading); 0 run(s) whose transcript mentions the benchmark's own files; 0 run(s) where the API key appeared and was redacted.
+
+## Outcomes by arm
+
+| Arm | Runs | Full-spec pass | Hidden behaviors | Visible pass | Claimed done | False "done" | Mean turns | Mean cost | Cost per full pass |
+|---|---|---|---|---|---|---|---|---|---|
+| M mini-swe-agent | 42 | 11.9% (5/42) | 53.0% | 45.2% | 52.4% | 40.5% | 19.2 | $0.0103 | $0.0861 |
+| E hf-autonomous-noaudit | 45 | 55.6% (25/45) | 83.9% | 82.2% | 73.3% | 24.4% | 25.8 | $0.0154 | $0.0277 |
+| F hf-autonomous | 43 | 58.1% (25/43) | 79.1% | 86.0% | 44.2% | 18.6% | 30.9 | $0.0186 | $0.0319 |
+
+## Paired comparisons
+
+Each unit is one (model, task) pair. "Better/worse/tie" counts units where the second arm did better, worse or the same.
+
+| Metric: first → second arm | Rates | Difference | 95% bootstrap CI | Better/worse/tie | Sign test p | Holm p | Significant |
+|---|---|---|---|---|---|---|---|
+| full-spec pass: M → F **(primary)** | 12.5% → 57.8% | +45.3 pp | [+28.1, +62.5] | 16/0/16 | 0.0000 | – | yes |
+| full-spec pass: M → E | 12.5% → 56.3% | +43.8 pp | [+28.1, +60.9] | 16/1/15 | 0.0003 | 0.0005 | yes |
+| full-spec pass: E → F | 56.3% → 57.8% | +1.6 pp | [-14.1, +15.7] | 6/4/22 | 0.7539 | 0.7539 | no |
+| hidden behaviors passed (fraction): M → F | 54.3% → 80.1% | +25.8 pp | [+10.9, +41.0] | 15/5/12 | 0.0414 | 0.0828 | yes |
+| hidden behaviors passed (fraction): M → E | 54.3% → 84.0% | +29.7 pp | [+14.1, +44.9] | 17/5/10 | 0.0169 | 0.0507 | yes |
+| hidden behaviors passed (fraction): E → F | 84.0% → 80.1% | -3.9 pp | [-13.7, +4.3] | 7/7/18 | 1.0000 | 1.0000 | no |
+| visible tests pass: M → F | 46.9% → 87.5% | +40.6 pp | [+23.4, +57.8] | 15/1/16 | 0.0005 | 0.0016 | yes |
+| visible tests pass: M → E | 46.9% → 82.8% | +35.9 pp | [+18.8, +53.1] | 14/2/16 | 0.0042 | 0.0084 | yes |
+| visible tests pass: E → F | 82.8% → 87.5% | +4.7 pp | [-7.8, +15.6] | 6/3/23 | 0.5078 | 0.5078 | no |
+| false "done" (claimed, spec not met): M → F | 39.1% → 18.8% | -20.3 pp | [-37.5, -3.1] | 8/2/22 | 0.1094 | 0.3281 | no |
+| false "done" (claimed, spec not met): M → E | 39.1% → 23.4% | -15.6 pp | [-32.8, +1.6] | 8/2/22 | 0.1094 | 0.3281 | no |
+| false "done" (claimed, spec not met): E → F | 23.4% → 18.8% | -4.7 pp | [-15.6, +6.3] | 3/1/28 | 0.6250 | 0.6250 | no |
+
+## How runs ended
+
+| Arm | RepeatedFormatError | Submitted | TimeExceeded | budget_exceeded | completed | error | max_turns |
+|---|---|---|---|---|---|---|---|
+| M | 16 | 22 | 4 | 0 | 0 | 0 | 0 |
+| E | 0 | 0 | 0 | 7 | 33 | 2 | 3 |
+| F | 0 | 0 | 0 | 14 | 19 | 2 | 8 |
+
+## Full-spec pass by task
+
+| Task | M mini-swe-agent | E hf-autonomous-noaudit | F hf-autonomous |
+|---|---|---|---|
+| 01-parse-duration | 0/2 | 3/3 | 2/4 |
+| 02-ini-parse | 0/2 | 2/3 | 3/3 |
+| 03-fix-query-string | 0/2 | 3/3 | 2/4 |
+| 05-fix-retry | 0/2 | 1/2 | 1/2 |
+| 07-fix-path-normalize | 0/3 | 2/4 | 1/3 |
+| 10-next-version | 1/2 | 1/3 | 1/3 |
+| 11-fix-inventory | 0/2 | 2/4 | 1/2 |
+| 12-template-render | 0/3 | 1/3 | 1/2 |
+| 13-fix-csv-write | 1/2 | 2/4 | 2/4 |
+| 16-rle-codec | 0/4 | 1/2 | 4/4 |
+| 17-fix-iso-week | 2/4 | 2/3 | 2/2 |
+| 19-fix-autocomplete | 0/3 | 1/2 | 2/2 |
+| 20-leaderboard | 0/3 | 1/2 | 1/2 |
+| 21-fix-sliding-window | 1/2 | 2/2 | 1/2 |
+| 23-fix-order-workflow | 0/3 | 0/2 | 0/2 |
+| 24-merge-records | 0/3 | 1/3 | 1/2 |
+
