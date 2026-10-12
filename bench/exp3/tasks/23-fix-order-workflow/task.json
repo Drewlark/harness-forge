@@ -1,0 +1,45 @@
+{
+  "id": "23-fix-order-workflow",
+  "kind": "fix",
+  "summary": "Fix the bugs in an order state machine with guards, history and terminal states.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "a new order is pending; pay(total), ship(trackingId), deliver() move it to paid, shipped, delivered"
+    },
+    {
+      "id": "invalid-transition",
+      "desc": "a method called from a state it does not leave throws TransitionError with from and event properties, leaving the state unchanged"
+    },
+    {
+      "id": "guards",
+      "desc": "pay(amount) with amount !== total and ship() without a non-empty tracking id throw GuardError; state and history stay unchanged"
+    },
+    {
+      "id": "cancel",
+      "desc": "cancel() is allowed from both pending and paid and moves the order to cancelled"
+    },
+    {
+      "id": "terminal",
+      "desc": "any method that would leave delivered or cancelled throws TerminalStateError, a subclass of TransitionError"
+    },
+    {
+      "id": "idempotent",
+      "desc": "repeating the event that led to the current state is a no-op without guard checks or history, checked before the terminal rule"
+    },
+    {
+      "id": "history",
+      "desc": "each transition appends { from, to, event, at } with at = now(); order.history returns a copy"
+    },
+    {
+      "id": "tracking",
+      "desc": "order.trackingId is null until a successful ship(), then the tracking id; a failed ship leaves it null"
+    }
+  ],
+  "visible": [
+    "core",
+    "invalid-transition",
+    "cancel",
+    "history"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "id": "22-phone-normalize",
+  "kind": "implement",
+  "summary": "Implement normalizePhone() that turns phone numbers into E.164 for US, GB, DE and FR.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "'+44 20 7946 0018' gives { e164: '+442079460018', ext: null } and '415 555 2671' with 'US' gives '+14155552671'"
+    },
+    {
+      "id": "formatting",
+      "desc": "spaces, '-', '.', '/' and parentheses are removed: '415.555.2671' and '+33 1/23/45/67/89' are accepted"
+    },
+    {
+      "id": "intl-prefix",
+      "desc": "a leading '00' is an international prefix like '+': '0049 30 12345678' is '+493012345678', ignoring defaultCountry"
+    },
+    {
+      "id": "trunk-prefix",
+      "desc": "one leading 0 is removed for GB, DE and FR, in national form and after the country code ('+44 (0)20 ...')"
+    },
+    {
+      "id": "extension",
+      "desc": "text after a case-insensitive 'ext', 'ext.', 'x' or '#' marker is the extension; it must be 1-6 digits, else BAD_EXTENSION"
+    },
+    {
+      "id": "length",
+      "desc": "the national number must have an allowed length for its country (US 10, GB 10, DE 10 or 11, FR 9), else BAD_LENGTH"
+    },
+    {
+      "id": "unknown-country",
+      "desc": "an unknown country code after '+'/'00', or a missing or unsupported defaultCountry for a national number, is UNKNOWN_COUNTRY"
+    },
+    {
+      "id": "invalid-chars",
+      "desc": "letters, a '+' that is not the first character, or an empty number are INVALID_CHARS, never silently dropped"
+    }
+  ],
+  "visible": [
+    "core",
+    "trunk-prefix",
+    "unknown-country",
+    "invalid-chars"
+  ]
+}

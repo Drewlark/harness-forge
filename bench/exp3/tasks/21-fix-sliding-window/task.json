@@ -1,0 +1,45 @@
+{
+  "id": "21-fix-sliding-window",
+  "kind": "fix",
+  "summary": "Fix the bugs in a sliding-window rate limiter with an injected clock.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "tryAcquire(key) allows up to `limit` requests per key within the window and then denies"
+    },
+    {
+      "id": "options",
+      "desc": "createRateLimiter throws RangeError unless limit is a positive integer and windowMs a positive number"
+    },
+    {
+      "id": "window-boundary",
+      "desc": "a request made exactly windowMs ago no longer counts: limit 1, window 1000 allows requests at 0 and 1000 but denies one at 999"
+    },
+    {
+      "id": "denied-not-counted",
+      "desc": "denied requests are not recorded and never count against later requests"
+    },
+    {
+      "id": "remaining",
+      "desc": "an allowed result has remaining = requests still allowed now after counting this one; a denied result has remaining 0"
+    },
+    {
+      "id": "retry-after",
+      "desc": "a denied result has retryAfterMs = time until the oldest counted request leaves the window; allowed results have 0"
+    },
+    {
+      "id": "reset",
+      "desc": "reset(key) forgets that key's requests only, other keys keep their counts"
+    },
+    {
+      "id": "prune",
+      "desc": "prune() removes expired requests from every key and drops keys left empty; size() counts tracked keys"
+    }
+  ],
+  "visible": [
+    "core",
+    "options",
+    "window-boundary",
+    "reset"
+  ]
+}

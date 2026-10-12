@@ -1,0 +1,45 @@
+{
+  "id": "20-leaderboard",
+  "kind": "implement",
+  "summary": "Implement standings() and formatTop() that rank players from match results.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "a win is worth 3 points; standings lists { rank, name, points, played, diff } best first by points"
+    },
+    {
+      "id": "draws",
+      "desc": "a draw gives each of the two players 1 point"
+    },
+    {
+      "id": "head-to-head",
+      "desc": "players on equal points are ordered by the points they earned in matches among that whole group, before diff"
+    },
+    {
+      "id": "score-diff",
+      "desc": "when points and head-to-head points are equal, the higher diff (score for minus score against) ranks first"
+    },
+    {
+      "id": "name-order",
+      "desc": "players equal on points, head-to-head and diff are listed by name ascending with plain < comparison ('Zoe' before 'amy')"
+    },
+    {
+      "id": "shared-rank",
+      "desc": "players equal on points, head-to-head and diff share a rank and the next rank skips: 1, 2, 2, 4"
+    },
+    {
+      "id": "invalid",
+      "desc": "results with a missing/empty name, home === away, or a score that is not a non-negative integer are ignored entirely"
+    },
+    {
+      "id": "top-n",
+      "desc": "formatTop(results, n) gives lines '<rank>. <name> (<points>)' joined by newlines for every player with rank <= n, '' when empty"
+    }
+  ],
+  "visible": [
+    "core",
+    "head-to-head",
+    "name-order",
+    "shared-rank"
+  ]
+}

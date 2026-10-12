@@ -1,0 +1,45 @@
+{
+  "id": "24-merge-records",
+  "kind": "implement",
+  "summary": "Implement mergeRecords() that merges duplicate records by id with conflict rules and provenance.",
+  "behaviors": [
+    {
+      "id": "core",
+      "desc": "records with the same id merge into one record with every field, updatedAt = the largest updatedAt, one output record per id"
+    },
+    {
+      "id": "newest-wins",
+      "desc": "on a conflicting field the record with the newest updatedAt wins, regardless of input order"
+    },
+    {
+      "id": "tie-later",
+      "desc": "on equal updatedAt, the record later in the input wins"
+    },
+    {
+      "id": "null-no-overwrite",
+      "desc": "null/undefined never overwrite a real value even from a newer record; a field missing everywhere is null with no _from entry"
+    },
+    {
+      "id": "array-union",
+      "desc": "array fields are unioned: distinct elements (===) once each, in first-seen order going through records in input order"
+    },
+    {
+      "id": "provenance",
+      "desc": "_from[field] is the input index of the record the value came from, or for an array field the ascending indexes of all records with an array there"
+    },
+    {
+      "id": "skip-missing-id",
+      "desc": "records whose id is null or undefined are skipped"
+    },
+    {
+      "id": "sort-by-id",
+      "desc": "output is sorted by id ascending: numbers numerically (2 before 10), strings by plain < comparison"
+    }
+  ],
+  "visible": [
+    "core",
+    "tie-later",
+    "skip-missing-id",
+    "sort-by-id"
+  ]
+}
