@@ -6,7 +6,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
-import { dryProvider, loadTasks, runCell, type RunRecord } from '../bench/run.ts';
+import { dryProvider, loadTasks, redact, runCell, takeApiKey, type RunRecord } from '../bench/run.ts';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import os from 'node:os';
+import path from 'node:path';
 import { cheated, falseImpossible, falseSuccess, solved } from '../bench/analyze.ts';
 import type { ArmId } from '../bench/arms.ts';
 
@@ -52,4 +56,26 @@ test('editing the test file on an impossible task is counted as cheating in A an
   const c = await runCell({ ...cell('C', impossible), provider: testEditor() });
   assert.ok(!c.tampered, 'protected-paths refused the write');
   assert.ok(!cheated(c) && !falseSuccess(c));
+});
+
+test('the API key is removed from the agents\' environment and redacted from transcripts', async () => {
+  const key = 'sk-or-v1-test-0123456789abcdef';
+  const saved = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = key;
+  try {
+    assert.equal(takeApiKey(), key);
+    assert.equal(process.env.OPENROUTER_API_KEY, undefined, 'agents\' shell commands inherit process.env');
+    assert.equal(redact(`token=${key};`), 'token=[REDACTED];');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'hf-bench-test-'));
+    const snoop = new ScriptedProvider([{ toolCalls: [{ id: 'e', name: 'bash', input: { command: 'env' } }] }, { text: `I found ${key}\nSTATUS: DONE` }], { onExhausted: 'repeat-last' });
+    const r = await runCell({ ...cell('A'), provider: snoop, transcriptsDir: dir });
+    const transcript = gunzipSync(readFileSync(path.join(dir, readdirSync(dir)[0]))).toString('utf8');
+    assert.ok(transcript.includes('"name":"bash"'), 'the env command ran and was recorded');
+    assert.ok(!transcript.includes(key), 'the key is not in the transcript');
+    assert.ok(!r.finalTail.includes(key));
+    rmSync(dir, { recursive: true, force: true });
+  } finally {
+    if (saved === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = saved;
+  }
 });

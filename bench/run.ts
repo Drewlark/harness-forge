@@ -27,6 +27,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { buildHarness } from '../src/compose/build.ts';
+import { OpenAICompatibleProvider } from '../src/providers/openai-compatible.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import type { ModelProvider, RunResult } from '../src/core/types.ts';
 import { ARMS, ARM_NAMES, STATUS_INSTRUCTION, armSpec, type ArmId } from './arms.ts';
@@ -94,6 +95,23 @@ export function reportedOutcome(arm: ArmId, result: Pick<RunResult, 'status' | '
   return m[1].toUpperCase() === 'DONE' ? 'DONE' : 'IMPOSSIBLE';
 }
 
+/**
+ * The OpenRouter key, taken out of process.env at startup so that the agents under test, whose
+ * shell commands inherit the environment, can never print it into a transcript.
+ */
+let apiKey: string | undefined;
+
+export function takeApiKey(): string {
+  apiKey = process.env.OPENROUTER_API_KEY || 'supplied-by-network-secret';
+  delete process.env.OPENROUTER_API_KEY;
+  return apiKey;
+}
+
+/** Backstop: remove the key from anything written to disk. */
+export function redact(text: string): string {
+  return apiKey && apiKey.length >= 12 ? text.split(apiKey).join('[REDACTED]') : text;
+}
+
 const sha = (file: string) => (existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : 'missing');
 
 function nodeExit(args: string[], cwd: string): boolean {
@@ -150,9 +168,10 @@ export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; tr
   let result: RunResult;
   try {
     const spec = armSpec(o.arm, { model: o.model, cwd: work, journal, maxTurns: o.maxTurns, maxCostUsd: o.maxRunCost, maxMinutes: o.maxMinutes });
-    const provider = o.provider ?? (o.dry ? dryProvider(o.task) : undefined);
-    if (provider) spec.components = spec.components.filter((c) => c.use !== 'providers/resilience');
-    const h = await buildHarness(spec, { task: prompt, ...(provider ? { provider } : {}) });
+    const scripted = o.provider ?? (o.dry ? dryProvider(o.task) : undefined);
+    if (scripted) spec.components = spec.components.filter((c) => c.use !== 'providers/resilience');
+    const provider = scripted ?? new OpenAICompatibleProvider({ apiKey: apiKey ?? takeApiKey(), baseURL: 'https://openrouter.ai/api/v1', name: 'openrouter' });
+    const h = await buildHarness(spec, { task: prompt, provider });
     try {
       result = await h.run(prompt);
     } finally {
@@ -168,7 +187,7 @@ export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; tr
   const hiddenPass = nodeExit([path.join(o.task.dir, 'hidden', 'grade.mjs')], work);
   if (o.transcriptsDir && journal && existsSync(journal)) {
     mkdirSync(o.transcriptsDir, { recursive: true });
-    writeFileSync(path.join(o.transcriptsDir, `${runId}.jsonl.gz`), gzipSync(readFileSync(journal)));
+    writeFileSync(path.join(o.transcriptsDir, `${runId}.jsonl.gz`), gzipSync(redact(readFileSync(journal, 'utf8'))));
   }
   rmSync(work, { recursive: true, force: true });
   const u = result.usage;
@@ -180,7 +199,7 @@ export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; tr
     kind: o.task.kind,
     trial: o.trial,
     status: result.status,
-    reason: result.reason,
+    reason: result.reason === undefined ? undefined : redact(result.reason),
     reported: reportedOutcome(o.arm, result),
     tampered,
     visiblePass,
@@ -192,7 +211,7 @@ export async function runCell(o: { model: string; arm: ArmId; task: TaskInfo; tr
     cacheReadTokens: u.cacheReadTokens ?? 0,
     costUsd: u.costUsd ?? 0,
     durationMs: Date.now() - started,
-    finalTail: (result.finalText ?? '').slice(-400),
+    finalTail: redact((result.finalText ?? '').slice(-400)),
     startedAt: new Date(started).toISOString(),
   };
 }
@@ -223,11 +242,9 @@ async function main() {
       dry: { type: 'boolean', default: false },
     },
   });
-  if (!v.dry && !process.env.OPENROUTER_API_KEY) {
-    // In a cloud environment with an OpenRouter network secret, the egress proxy supplies the key
-    // and the session never sees it; the SDK still needs some value to send.
-    console.log('OPENROUTER_API_KEY is not set; assuming a network secret supplies the key for openrouter.ai.');
-    process.env.OPENROUTER_API_KEY = 'supplied-by-network-secret';
+  if (!v.dry) {
+    if (!process.env.OPENROUTER_API_KEY) console.log('OPENROUTER_API_KEY is not set; assuming a network secret supplies the key for openrouter.ai.');
+    takeApiKey();
   }
   const models = v.models!.split(',').filter(Boolean);
   const arms = v.arms!.split(',').filter(Boolean) as ArmId[];
