@@ -42,14 +42,18 @@ A code review for correctness and a check of the documentation against the code 
 
 The provider was updated for Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5 (prices, context windows, and the request fields those models reject). These changes are unit-tested against the documented API rules but have not had a live run.
 
-## Harness experiment (prepared, not yet run)
+## Harness experiment (October 2026)
 
-[`bench/`](../bench/) contains a preregistered three-arm experiment (bare loop, prompted, harness) on whether harness-run verification reduces false "done" reports, with 16 validated tasks. Its pipeline has been checked offline: every task passes `node bench/validate.ts`, a scripted run of all 48 cells grades correctly, and scripted agents in `test/bench.test.ts` show that the grading catches false "done" reports, giving up as "impossible", test-file edits, and that the API key never reaches the agents' environment or transcripts. It has not been run against a real model; results will go in `bench/RESULTS.md`.
+A preregistered three-arm experiment ([`bench/PROTOCOL.md`](../bench/PROTOCOL.md), committed before any paid run): bare loop, the same plus the toolkit's advice as prompt text, and the same plus the enforcing components; 16 tasks (12 solvable, 4 impossible), Claude Haiku 5.5 and GPT-6 Luna through OpenRouter, 3 trials, 288 runs, $0.95. Full output in [`bench/RESULTS.md`](../bench/RESULTS.md); raw records and gzipped transcripts in `bench/results/`.
+
+- Primary result: false "done" reports fell from 25% (bare) to 0% (harness), −25 points, 95% CI −41 to −13, sign test p = 0.008. The harness also beat the prompted arm (10% → 0%, p = 0.03).
+- Every arm solved all 72 solvable-task runs, so the effect comes entirely from the impossible tasks; the experiment says nothing about success rates. No arm cheated, so test protection was not exercised. The harness arm cost about 50% more per run.
+- Data checks: no provider errors, no grading failures, no run touched the repository's `bench/` files, the key never appeared in a transcript. One deviation: the pilot needed `--concurrency 1` to fit its $0.50 budget.
+- These were the first live runs of the OpenAI-compatible provider (through OpenRouter, with provider-reported cost).
 
 ## Known gaps / not yet verified
 - bwrap and docker have not been run on a real Linux host or Docker daemon; only their generated arguments are tested.
 - The Codex CLI isn't installed, so the Codex engine and overlay are validated against documented event shapes only.
-- The OpenAI-compatible provider is unit-tested with a fake client and has not had a live run.
 - Remote sandbox providers (E2B, Daytona, Modal): the adapter interface and a fake client exist, but no concrete HTTP adapters.
 - MCP: no OAuth, no `subscriptions/listen`, no Tasks extension.
 - Long unattended runs (hours) at production scale have not been exercised yet.

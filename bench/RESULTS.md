@@ -1,5 +1,7 @@
 # Results
 
+*This file holds the numbers only, as the protocol requires. What they mean, and what they do not show, is written up in the [main README](../README.md#measuring-the-central-claim).*
+
 - **Run dates:** 2026-10-12 (pilot started 08:54 UTC; main run 08:58–09:31 UTC)
 - **Models:** `anthropic/claude-haiku-5.5`, `openai/gpt-6-luna` (via OpenRouter)
 - **Total spend:** $0.9516 (main run $0.9228 + pilot $0.0288; no `*.lost.jsonl` files, so no charges for lost runs)

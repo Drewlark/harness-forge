@@ -1,6 +1,6 @@
 # Harness experiment
 
-Does harness-run verification stop an agent from reporting "done" when it isn't? The hypotheses, arms, metrics and analysis are fixed in [`PROTOCOL.md`](PROTOCOL.md), written before any paid run. Results go in [`RESULTS.md`](RESULTS.md).
+Does harness-run verification stop an agent from reporting "done" when it isn't? The hypotheses, arms, metrics and analysis are fixed in [`PROTOCOL.md`](PROTOCOL.md), written before any paid run. The results are in [`RESULTS.md`](RESULTS.md) and summarized in the [main README](../README.md#measuring-the-central-claim).
 
 | File | Purpose |
 |---|---|
