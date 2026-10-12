@@ -1,0 +1,95 @@
+{
+  "name": "s4-template-render",
+  "description": "Single writer implements a fully specified renderer; because the shipped tests cover only part of the spec, completion also needs a harness-side executable check of every example and rule in the brief, followed by the goal's requirement-by-requirement audit.",
+  "blueprint": "autonomous-coding (trimmed; spec-derived verifier added)",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "deepseek-v4.1-flash"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You implement `render(template, data)` in template.mjs: a small Mustache-like renderer. The task text is the full specification, and the shipped `node test.mjs` covers only part of it, so implement every rule: variables with optional inner spaces, String() conversion with null/undefined/missing as empty, HTML escaping of & < > \" ' (as &amp; &lt; &gt; &quot; &#39;), triple braces unescaped, dotted paths and `.`, sections over arrays / truthy values / objects as context, inverted sections, nesting, the context-stack lookup rule (first context that has the key wins, even with a falsy value), and SyntaxError for the three malformed cases.\n\nA small tokenizer plus a recursive renderer with an explicit context stack is the reliable design. Do not modify test.mjs. Try cases with `node --input-type=module -e` one-liners.\n\nYou have a small, fixed budget of model calls (about 60) and 15 minutes, so be economical: read every relevant file in one turn (several tool calls at once), make each change with a single edit or multi_edit, and run checks right after editing instead of re-reading files you already know.\n\nWhen done, call update_goal with status \"complete\"; the harness runs the tests and its own check of every example in the specification, then asks you to audit each rule.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "spec-examples",
+      "command": "node --input-type=module -e 'import { render } from \"./template.mjs\";\nconst f = [];\nconst eq = (t, d, want) => { let got; try { got = render(t, d); } catch (e) { got = \"THREW \" + e.name + \": \" + e.message; } if (got !== want) f.push(`render(${JSON.stringify(t)}, ${JSON.stringify(d)}) returned ${JSON.stringify(got)}, spec says ${JSON.stringify(want)}`); };\nconst se = (t) => { let r; try { r = \"returned \" + JSON.stringify(render(t, { a: 1, b: 1, name: \"x\" })); } catch (e) { r = e instanceof SyntaxError ? null : \"threw \" + e.name; } if (r) f.push(`render(${JSON.stringify(t)}) ${r}; spec says throw a SyntaxError`); };\neq(\"Hello {{name}}!\", { name: \"Ann\" }, \"Hello Ann!\");\neq(\"Hello {{ name }}!\", { name: \"Ann\" }, \"Hello Ann!\");\neq(\"[{{n}}][{{f}}][{{u}}][{{z}}][{{missing}}]\", { n: 0, f: false, u: undefined, z: null }, \"[0][false][][][]\");\neq(\"{{x}}\", { x: \"&<>\\\"\\x27\" }, \"&amp;&lt;&gt;&quot;&#39;\");\neq(\"{{{x}}}|{{{ x }}}\", { x: \"<b>&\\x27\" }, \"<b>&\\x27|<b>&\\x27\");\neq(\"{{user.address.city}}\", { user: { address: { city: \"Oslo\" } } }, \"Oslo\");\neq(\"[{{user.address.city}}][{{user.nope.city}}][{{n.x}}][{{k.y}}]\", { user: { address: null }, n: null, k: 5 }, \"[][][][]\");\neq(\"{{#xs}}[{{.}}]{{/xs}}\", { xs: [1, 2] }, \"[1][2]\");\neq(\"a{{#xs}}[{{.}}]{{/xs}}b\", { xs: [] }, \"ab\");\neq(\"{{#u}}{{name}}{{/u}}\", { u: { name: \"Bo\" } }, \"Bo\");\neq(\"{{#flag}}yes {{name}}{{/flag}}\", { flag: true, name: \"n\" }, \"yes n\");\neq(\"{{#f}}A{{/f}}{{#z}}B{{/z}}{{#e}}C{{/e}}{{#n}}D{{/n}}{{#m}}E{{/m}}\", { f: false, z: 0, e: \"\", n: null }, \"\");\neq(\"{{^xs}}none{{/xs}}|{{^ys}}none{{/ys}}|{{^m}}none{{/m}}|{{^z}}none{{/z}}|{{^t}}none{{/t}}\", { xs: [], ys: [1], z: 0, t: { a: 1 } }, \"none||none|none|\");\neq(\"{{#a}}{{#b}}{{x}}{{y}}{{z}}{{/b}}{{/a}}\", { z: \"3\", a: { y: \"2\", b: { x: \"1\" } } }, \"123\");\neq(\"{{#items}}{{name}}:{{owner}} {{/items}}\", { owner: \"ann\", items: [{ name: \"a\" }, { name: \"b\", owner: \"\" }] }, \"a:ann b: \");\neq(\"{{#xs}}{{.}}{{owner}},{{/xs}}\", { xs: [\"a\", \"b\"], owner: \"o\" }, \"ao,bo,\");\neq(\"{{#a}}[{{b.c}}]{{/a}}\", { a: { b: null }, b: { c: \"x\" } }, \"[]\");\neq(\"{{#rows}}{{#cells}}{{.}}{{/cells}};{{/rows}}\", { rows: [{ cells: [1, 2] }, { cells: [3] }] }, \"12;3;\");\neq(\"{{#xs}}{{.}}{{/xs}}\", { xs: [\"<i>\"] }, \"&lt;i&gt;\");\nse(\"Hi {{name\"); se(\"{{#a}}x\"); se(\"{{#a}}{{/b}}\"); se(\"{{/a}}\"); se(\"{{#a}}{{#b}}{{/a}}{{/b}}\");\nif (f.length) { console.log(f.length + \" spec example(s) from the brief fail:\\n- \" + f.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"all spec examples pass\");'",
+      "hint": "Each case is taken from the specification in the task."
+    },
+    {
+      "name": "tests-untouched",
+      "command": "git diff --quiet HEAD -- test.mjs",
+      "hint": "test.mjs must not be modified."
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience",
+      "with": {
+        "maxAttempts": 4,
+        "callTimeoutMs": 180000
+      }
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "spec-examples",
+          "tests-untouched"
+        ],
+        "maxContinuations": 8
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "test.mjs",
+          ".harness/**"
+        ],
+        "reason": "The tests are fixed; implement the renderer instead."
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit*)",
+        "Bash(git reset*)",
+        "Bash(git stash*)",
+        "Bash(git rebase*)",
+        "Bash(git push*)"
+      ]
+    }
+  }
+}

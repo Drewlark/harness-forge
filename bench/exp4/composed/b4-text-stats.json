@@ -1,0 +1,120 @@
+{
+  "name": "b4-text-stats",
+  "description": "Single writer works through an 8-item PLAN.md checklist in one session; tests re-run after every edit; completion = tests green + every item ticked + PLAN.md otherwise unchanged, then a requirement-by-requirement audit.",
+  "blueprint": "autonomous-coding (trimmed for a short, cheap run)",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "deepseek-v4.1-flash"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You are a careful software engineer working alone on a small JavaScript library (tokenize.mjs, stats.mjs, tests in test.mjs, run with `node test.mjs`).\n\nPLAN.md lists the changes to make. Work through the items in order, one at a time: read the item exactly, implement precisely what it describes (no more, no less), run `node test.mjs`, and only when the change is complete and the tests pass change that item's `- [ ]` to `- [x]`. Do not change anything else in PLAN.md.\n\nKeep `node test.mjs` passing after every item; the harness re-runs it after each file edit and tells you if it fails. Edit test.mjs only where a PLAN.md item explicitly asks for it, and never delete or weaken an existing assertion.\n\nYou have a small, fixed budget of model calls (about 60) and 15 minutes, so be economical: read every relevant file in one turn (several tool calls at once), make each change with a single edit or multi_edit, and run checks right after editing instead of re-reading files you already know.\n\nWhen every item is done and ticked, call update_goal with status \"complete\" and evidence.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "plan-all-ticked",
+      "command": "! grep -nE '^\\s*([-*+]|[0-9]+\\.)\\s+\\[ \\]' PLAN.md",
+      "hint": "These PLAN.md items are still unticked: finish each one (and tick it) before claiming completion."
+    },
+    {
+      "name": "plan-only-ticked",
+      "command": "diff <(git show HEAD:PLAN.md | sed -E 's/\\[( |x|X)\\]/[x]/') <(sed -E 's/\\[( |x|X)\\]/[x]/' PLAN.md)",
+      "hint": "PLAN.md may only change by ticking boxes (`- [ ]` to `- [x]`); restore any other text you changed."
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience",
+      "with": {
+        "maxAttempts": 4,
+        "callTimeoutMs": 180000
+      }
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "plan-all-ticked",
+          "plan-only-ticked",
+          "diff-integrity"
+        ],
+        "maxContinuations": 8,
+        "requirements": [
+          "Every item in PLAN.md is implemented exactly as described there.",
+          "Each finished item is ticked (`- [ ]` -> `- [x]`) and nothing else in PLAN.md changes.",
+          "`node test.mjs` passes after each item and at the end."
+        ]
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    },
+    {
+      "use": "guardrails/claude-hooks",
+      "with": {
+        "settings": {
+          "hooks": {
+            "PostToolUse": [
+              {
+                "matcher": "Edit|Write|MultiEdit",
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "node",
+                    "args": [
+                      "-e",
+                      "const r=require(\"child_process\").spawnSync(process.execPath,[\"test.mjs\"],{encoding:\"utf8\",timeout:60000});if(r.status!==0){const t=((r.stdout||\"\")+(r.stderr||\"\")).trim().split(\"\\n\").slice(-30).join(\"\\n\");console.log(JSON.stringify({hookSpecificOutput:{hookEventName:\"PostToolUse\",additionalContext:\"[harness] node test.mjs FAILS after this edit (exit \"+r.status+\"). The user requires the tests to keep passing throughout: get them green again before starting or ticking another PLAN.md item.\\n\"+t}}))}"
+                    ],
+                    "timeout": 90
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit*)",
+        "Bash(git reset*)",
+        "Bash(git stash*)",
+        "Bash(git rebase*)",
+        "Bash(git push*)"
+      ]
+    }
+  }
+}

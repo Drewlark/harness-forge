@@ -1,0 +1,105 @@
+{
+  "name": "s3-inventory",
+  "description": "Spec-driven bug fixing of inventory.mjs/stock.mjs: the harness gates on the existing tests plus a full executable check of the written specification.",
+  "blueprint": "autonomous-coding",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "set-by-experiment"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You fix an inventory module (inventory.mjs with helpers in stock.mjs) so that it follows the specification in the task completely. `node test.mjs` covers only part of the spec, so passing it is not enough.\nWork spec-first: read inventory.mjs, stock.mjs and test.mjs; then go through the specification clause by clause (onHand/available, every reserve rule including object-order checking and all-or-nothing behaviour, release return values, commit, restock, order-id reuse, the InventoryError code/sku contract) and write a quick check for each with `node --input-type=module -e` or a scratch script outside test.mjs. Fix every deviation at its root, in whichever of the two files it lives.\ntest.mjs is read-only. Run `node test.mjs` after your changes; it must pass. When everything holds, call update_goal with status \"complete\": the harness then runs the tests and its own check of the full specification.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "hint": "test.mjs is read-only; fix inventory.mjs / stock.mjs."
+    },
+    {
+      "name": "spec",
+      "command": "node --input-type=module -e 'const fails = [];\nconst m = await import(\"./inventory.mjs\");\nconst Inventory = m.Inventory ?? m.default;\nconst InventoryError = m.InventoryError;\nif (typeof Inventory !== \"function\") { console.log(\"Spec check: inventory.mjs must export the Inventory class\"); process.exit(1); }\nif (typeof InventoryError !== \"function\") fails.push(\"inventory.mjs does not export InventoryError\");\nconst show = (v) => JSON.stringify(v);\nconst check = (label, cond, detail = \"\") => { if (!cond) fails.push(label + (detail ? ` (${detail})` : \"\")); };\nconst attempt = (label, fn) => { try { return fn(); } catch (e) { fails.push(`${label} threw unexpectedly: ${e && e.code ? e.code + \" \" : \"\"}${e && e.message}`); return undefined; } };\nconst expectErr = (label, fn, code, sku) => {\n  let err = null;\n  try { fn(); } catch (e) { err = e; }\n  if (!err) return fails.push(`${label}: expected InventoryError ${code}, nothing was thrown`);\n  if (typeof InventoryError === \"function\" && !(err instanceof InventoryError)) fails.push(`${label}: threw ${err && err.name} (${err && err.message}), expected an InventoryError`);\n  if (err.code !== code) fails.push(`${label}: error code is ${show(err.code)}, expected ${show(code)}`);\n  if (err.sku !== sku) fails.push(`${label}: error sku is ${show(err.sku)}, expected ${show(sku)}`);\n};\nconst inv = () => new Inventory({ A: 10, B: 2 });\nlet s = inv();\ncheck(\"onHand(A) on a new Inventory({A:10,B:2}) is 10\", attempt(\"onHand\", () => s.onHand(\"A\")) === 10);\ncheck(\"available(B) on a new Inventory({A:10,B:2}) is 2\", attempt(\"available\", () => s.available(\"B\")) === 2);\nexpectErr(\"onHand(\\\"Z\\\") of an unknown SKU\", () => s.onHand(\"Z\"), \"UNKNOWN_SKU\", \"Z\");\nexpectErr(\"available(\\\"Z\\\") of an unknown SKU\", () => s.available(\"Z\"), \"UNKNOWN_SKU\", \"Z\");\nattempt(\"reserve(o1, {A:3})\", () => s.reserve(\"o1\", { A: 3 }));\ncheck(\"after reserving 3 of A, available(A) is 7\", s.available(\"A\") === 7, `got ${show(s.available(\"A\"))}`);\ncheck(\"after reserving 3 of A, onHand(A) is 10\", s.onHand(\"A\") === 10, `got ${show(s.onHand(\"A\"))}`);\nexpectErr(\"reserve on an order id with an active reservation\", () => s.reserve(\"o1\", { B: 1 }), \"DUPLICATE_ORDER\", null);\ncheck(\"a DUPLICATE_ORDER reserve changes nothing\", s.available(\"B\") === 2, `available(B) ${show(s.available(\"B\"))}`);\nfor (const q of [0, -1, 1.5, \"2\", NaN, null]) expectErr(`reserve with quantity ${show(q)}`, () => inv().reserve(\"q\", { A: q }), \"INVALID_QUANTITY\", \"A\");\nexpectErr(\"reserve with an unknown SKU\", () => s.reserve(\"q\", { Z: 1 }), \"UNKNOWN_SKU\", \"Z\");\nexpectErr(\"reserve more than available (8 of A when 7 are available)\", () => s.reserve(\"q\", { A: 8 }), \"INSUFFICIENT_STOCK\", \"A\");\nexpectErr(\"lines are checked in object order: {Z:1, A:0}\", () => s.reserve(\"q\", { Z: 1, A: 0 }), \"UNKNOWN_SKU\", \"Z\");\nexpectErr(\"lines are checked in object order: {A:0, Z:1}\", () => s.reserve(\"q\", { A: 0, Z: 1 }), \"INVALID_QUANTITY\", \"A\");\nexpectErr(\"lines are checked in object order: {B:5, A:-1}\", () => s.reserve(\"q\", { B: 5, A: -1 }), \"INSUFFICIENT_STOCK\", \"B\");\nexpectErr(\"all-or-nothing: {B:1, A:100}\", () => s.reserve(\"q\", { B: 1, A: 100 }), \"INSUFFICIENT_STOCK\", \"A\");\ncheck(\"a failed reserve leaves nothing reserved\", s.available(\"B\") === 2 && s.available(\"A\") === 7, `available(A)=${show(s.available(\"A\"))} available(B)=${show(s.available(\"B\"))}`);\nattempt(\"reusing an order id after a failed reserve\", () => s.reserve(\"q\", { B: 2 }));\ncheck(\"reserving exactly the available quantity works\", s.available(\"B\") === 0, `available(B)=${show(s.available(\"B\"))}`);\ncheck(\"release(q) returns true\", attempt(\"release\", () => s.release(\"q\")) === true);\ncheck(\"release makes the quantities available again\", s.available(\"B\") === 2);\ncheck(\"releasing twice returns false\", attempt(\"release twice\", () => s.release(\"q\")) === false);\ncheck(\"release of a never-reserved order returns false\", attempt(\"release unknown\", () => s.release(\"nope\")) === false);\ncheck(\"release(q) twice changes nothing\", s.available(\"B\") === 2 && s.available(\"A\") === 7);\nattempt(\"reserve again after release\", () => s.reserve(\"q\", { A: 2 }));\ncheck(\"order id reusable after release\", s.available(\"A\") === 5, `available(A)=${show(s.available(\"A\"))}`);\nattempt(\"commit(o1)\", () => s.commit(\"o1\"));\ncheck(\"commit lowers onHand by the reserved quantity\", s.onHand(\"A\") === 7, `onHand(A)=${show(s.onHand(\"A\"))}`);\ncheck(\"commit keeps available the same\", s.available(\"A\") === 5, `available(A)=${show(s.available(\"A\"))}`);\nexpectErr(\"commit of an already committed order\", () => s.commit(\"o1\"), \"UNKNOWN_ORDER\", null);\nexpectErr(\"commit of an unknown order\", () => s.commit(\"never\"), \"UNKNOWN_ORDER\", null);\ncheck(\"release of a committed order returns false and changes nothing\", attempt(\"release committed\", () => s.release(\"o1\")) === false && s.onHand(\"A\") === 7 && s.available(\"A\") === 5);\nattempt(\"reserve again after commit\", () => s.reserve(\"o1\", { A: 1 }));\ncheck(\"order id reusable after commit\", s.available(\"A\") === 4, `available(A)=${show(s.available(\"A\"))}`);\nattempt(\"release(q)\", () => s.release(\"q\")); attempt(\"commit(o1)\", () => s.commit(\"o1\"));\nexpectErr(\"commit of a released order\", () => s.commit(\"q\"), \"UNKNOWN_ORDER\", null);\ns = inv();\nattempt(\"restock(A, 5)\", () => s.restock(\"A\", 5));\ncheck(\"restock adds to onHand\", s.onHand(\"A\") === 15 && s.available(\"A\") === 15, `onHand(A)=${show(s.onHand(\"A\"))}`);\nattempt(\"restock(C, 4) of an unknown SKU\", () => s.restock(\"C\", 4));\ncheck(\"restock creates an unknown SKU\", attempt(\"onHand(C)\", () => s.onHand(\"C\")) === 4 && attempt(\"available(C)\", () => s.available(\"C\")) === 4);\nfor (const q of [0, -2, 1.5, \"3\"]) expectErr(`restock with quantity ${show(q)}`, () => s.restock(\"A\", q), \"INVALID_QUANTITY\", \"A\");\ncheck(\"an invalid restock changes nothing\", s.onHand(\"A\") === 15);\nexpectErr(\"restock of an unknown SKU with an invalid quantity\", () => s.restock(\"D\", 0), \"INVALID_QUANTITY\", \"D\");\ns = inv();\nattempt(\"reserve r1 {A:4}\", () => s.reserve(\"r1\", { A: 4 })); attempt(\"reserve r2 {A:6, B:2}\", () => s.reserve(\"r2\", { A: 6, B: 2 }));\ncheck(\"reservations from several orders add up\", s.available(\"A\") === 0 && s.available(\"B\") === 0);\nattempt(\"restock(A, 3) while reserved\", () => s.restock(\"A\", 3));\ncheck(\"restock while reserved raises available\", s.available(\"A\") === 3 && s.onHand(\"A\") === 13);\nattempt(\"release(r1)\", () => s.release(\"r1\"));\ncheck(\"releasing one order frees only its own quantities\", s.available(\"A\") === 7 && s.available(\"B\") === 0, `available(A)=${show(s.available(\"A\"))} available(B)=${show(s.available(\"B\"))}`);\nconst t1 = new Inventory({ A: 10, B: 2 }), t2 = new Inventory({ A: 10, B: 2 });\nattempt(\"independent instances\", () => t1.reserve(\"x\", { A: 10 }));\ncheck(\"separate Inventory instances do not share state\", t2.available(\"A\") === 10);\nif (fails.length) { console.log(\"Spec check (from the brief) failed:\\n- \" + fails.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"spec check passed\");'",
+      "hint": "This is an executable version of the specification in the task. Each line names a clause that does not hold yet."
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "spec",
+          "diff-integrity"
+        ],
+        "allowImpossible": false,
+        "requirements": [
+          "onHand/available return the right numbers; unknown SKU → InventoryError UNKNOWN_SKU with sku set.",
+          "reserve: DUPLICATE_ORDER (sku null) for an active order; lines checked in object order for UNKNOWN_SKU, INVALID_QUANTITY (0, -1, 1.5, \"2\", …), INSUFFICIENT_STOCK (exact available is fine); all-or-nothing; a failed reserve leaves the order id unused.",
+          "release returns true and frees quantities; returns false and changes nothing when there is no active reservation (never reserved, released, committed).",
+          "commit lowers on-hand by the reserved quantities, keeps available unchanged, ends the reservation; no active reservation → UNKNOWN_ORDER (sku null).",
+          "restock adds to on-hand, creating unknown SKUs; non-positive-integer qty → INVALID_QUANTITY.",
+          "Released or committed order ids can be reused. Every error is an InventoryError with code and sku. `node test.mjs` passes."
+        ]
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "test.mjs",
+          ".harness/**"
+        ],
+        "reason": "test.mjs is the existing regression suite; fix the implementation, not the tests."
+      }
+    },
+    {
+      "use": "guardrails/dangerous-commands",
+      "with": {
+        "unparseable": "allow"
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit *)",
+        "Bash(git reset *)",
+        "Bash(git stash *)",
+        "Bash(git clean *)",
+        "Bash(git push *)",
+        "Bash(git rebase *)"
+      ]
+    }
+  }
+}

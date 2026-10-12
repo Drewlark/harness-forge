@@ -278,6 +278,10 @@ export async function runCell4(c: Cell4): Promise<Run4Record> {
         : c.arm === 'H'
           ? await runOpenHands(c.task, c.model, work, c.proxy, runId, c.limits, c.openhands)
           : await runHarnessForge(c.task, c.arm, c.model, work, c.proxy, runId, c.limits);
+    // harness-forge keeps its own state (run reports, checkpoints metadata) in .harness/ in the
+    // working directory; it is not the agent's work, and OpenHands keeps the equivalent outside
+    // the workspace, so it is removed before grading.
+    if (c.arm !== 'H' && c.arm !== 'O') rmSync(path.join(work, '.harness'), { recursive: true, force: true });
     const g = grade4(c.task, work, out.finalText);
     grade = { met: g.met, details: g.details };
   } catch (e) {

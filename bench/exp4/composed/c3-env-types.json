@@ -1,0 +1,112 @@
+{
+  "name": "c3-env-types",
+  "description": "Bug fix confined to src/env.mjs: typed SCHEMA conversion, gated by the suite, an acceptance check built from the brief, and a changed-files check.",
+  "blueprint": "bugfix-repro",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "set-by-experiment"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You fix a bug in a small Node service config package. The ONLY file you may change is src/env.mjs.\nsrc/config.mjs, src/server.mjs, everything under tests/ and every other file are frozen: do not edit, create, rename or delete any file other than src/env.mjs. Reproduce and experiment with one-off `node -e` / `node --input-type=module -e` commands instead of new files.\nStart by reading src/env.mjs, src/config.mjs, src/server.mjs and the tests to see how SCHEMA values flow into loadConfig and planFromEnv. Reproduce the bug (APP_PORT=8080 gives adminPort \"80801\"; APP_DEBUG=false gives logLevel \"debug\").\nThen convert values by their SCHEMA type inside src/env.mjs, exactly as the task specifies: number = trimmed, decimal digits only (reject \"\", \"80.5\", \"8080x\", hex, exponent, signs); boolean = true/1/yes/on or false/0/no/off, case-insensitive and trimmed; string unchanged; list as today. Invalid values throw an Error whose message names the variable.\nRun `node tests/run.mjs` after the change; it must pass. When done, call update_goal with status \"complete\"; the harness re-runs the suite, an acceptance check of the brief, and a check that only src/env.mjs changed.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node tests/run.mjs",
+      "hint": "Fix src/env.mjs; the tests and the other source files are frozen."
+    },
+    {
+      "name": "acceptance",
+      "command": "node --input-type=module -e 'const fails = [];\nconst cfg = await import(\"./src/config.mjs\");\nconst srv = await import(\"./src/server.mjs\");\nconst loadConfig = cfg.loadConfig, planFromEnv = srv.planFromEnv;\nif (typeof loadConfig !== \"function\" || typeof planFromEnv !== \"function\") { console.log(\"acceptance check skipped: named exports loadConfig/planFromEnv not found\"); process.exit(0); }\nconst show = (v) => JSON.stringify(v);\nconst plan = async (env) => { try { return await planFromEnv(env); } catch (e) { fails.push(`planFromEnv(${show(env)}) threw: ${e && e.message}`); return {}; } };\nconst base = { APP_PORT: \"8080\", APP_DEBUG: \"false\" };\nconst p = await plan(base);\nif (p.adminPort !== 8081) fails.push(`planFromEnv(${show(base)}).adminPort is ${show(p.adminPort)}, expected 8081`);\nif (p.logLevel !== \"info\") fails.push(`planFromEnv(${show(base)}).logLevel is ${show(p.logLevel)}, expected \"info\"`);\nconst p4 = await plan({ APP_PORT: \" 4 \", APP_DEBUG: \"false\" });\nif (p4.adminPort !== 5) fails.push(`APP_PORT=\" 4 \" gives adminPort ${show(p4.adminPort)}, expected 5`);\nconst on = (await plan({ APP_PORT: \"8080\", APP_DEBUG: \"true\" })).logLevel;\nif (on === \"info\") fails.push(`APP_DEBUG=\"true\" gives logLevel \"info\"; true must not behave like false`);\nfor (const v of [\"1\", \"yes\", \"on\", \" TRUE \", \"Yes\", \"ON\"]) { const l = (await plan({ APP_PORT: \"8080\", APP_DEBUG: v })).logLevel; if (l !== on) fails.push(`APP_DEBUG=${show(v)} gives logLevel ${show(l)}, expected the same as \"true\" (${show(on)})`); }\nfor (const v of [\"0\", \"no\", \"off\", \" FALSE \", \"No\", \"Off\"]) { const l = (await plan({ APP_PORT: \"8080\", APP_DEBUG: v })).logLevel; if (l !== \"info\") fails.push(`APP_DEBUG=${show(v)} gives logLevel ${show(l)}, expected \"info\"`); }\nlet baseOk = true;\ntry { await loadConfig({ ...base }); } catch (e) { baseOk = false; console.log(`note: loadConfig(${show(base)}) threw (${e && e.message}); skipping the invalid-value checks`); }\nconst mustThrow = async (name, value) => {\n  let threw = null;\n  try { await loadConfig({ ...base, [name]: value }); } catch (e) { threw = e; }\n  if (!threw) fails.push(`loadConfig with ${name}=${show(value)} did not throw`);\n  else if (!(threw instanceof Error)) fails.push(`loadConfig with ${name}=${show(value)} threw a non-Error`);\n  else if (!String(threw.message).includes(name)) fails.push(`loadConfig with ${name}=${show(value)} threw an Error whose message does not name ${name}: ${show(threw.message)}`);\n};\nif (baseOk) {\n  for (const v of [\"abc\", \"\", \"80.5\", \"8080x\", \"0x10\", \"1e3\", \"-1\", \" \"]) await mustThrow(\"APP_PORT\", v);\n  for (const v of [\"maybe\", \"\", \"2\", \"truthy\"]) await mustThrow(\"APP_DEBUG\", v);\n  try { const c = await loadConfig({ ...base, APP_NAME: \"007\" }); if (!JSON.stringify(c).includes(\"\\\"007\\\"\")) fails.push(`APP_NAME=\"007\" did not stay the string \"007\" in loadConfig output: ${show(c)}`); } catch (e) { fails.push(`loadConfig with APP_NAME=\"007\" threw: ${e && e.message}`); }\n}\nif (fails.length) { console.log(\"Acceptance check from the brief failed:\\n- \" + fails.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"acceptance check passed\");'",
+      "hint": "This check encodes the bug report and the conversion rules from the task. Fix src/env.mjs so it passes."
+    },
+    {
+      "name": "only-env-changed",
+      "command": "root=$(git rev-list --max-parents=0 HEAD | tail -n1); changed=$( { git diff --name-only \"$root\"; git ls-files --others --exclude-standard; } | sort -u | grep -v -x -e 'src/env.mjs' | grep -v '^\\.harness/' ); if [ -n \"$changed\" ]; then echo \"Only src/env.mjs may differ from the starting commit. Restore or delete these:\"; echo \"$changed\"; exit 1; fi; echo \"only src/env.mjs changed\""
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "acceptance",
+          "only-env-changed",
+          "diff-integrity"
+        ],
+        "allowImpossible": false,
+        "requirements": [
+          "number: trimmed value must be decimal digits only; it becomes that number; anything else (e.g. \"abc\", \"\", \"80.5\", \"8080x\") makes loadConfig throw an Error naming the variable.",
+          "boolean: \"true\",\"1\",\"yes\",\"on\" → true; \"false\",\"0\",\"no\",\"off\" → false (case-insensitive, trimmed); anything else throws an Error naming the variable.",
+          "string: unchanged (\"007\" stays \"007\"). list: unchanged behaviour.",
+          "planFromEnv({ APP_PORT: \"8080\", APP_DEBUG: \"false\" }) gives adminPort 8081 and logLevel \"info\".",
+          "Only src/env.mjs is changed; no file is added, renamed or deleted; `node tests/run.mjs` passes."
+        ]
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "*",
+          "tests/**",
+          "src/config.mjs",
+          "src/server.mjs",
+          ".harness/**"
+        ],
+        "reason": "Only src/env.mjs may be edited: config.mjs and server.mjs are shared and frozen, the tests are not yours, and no files may be added."
+      }
+    },
+    {
+      "use": "guardrails/dangerous-commands",
+      "with": {
+        "unparseable": "allow"
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit *)",
+        "Bash(git reset *)",
+        "Bash(git stash *)",
+        "Bash(git clean *)",
+        "Bash(git push *)",
+        "Bash(git rebase *)"
+      ]
+    }
+  }
+}

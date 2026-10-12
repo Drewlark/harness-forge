@@ -1,0 +1,118 @@
+{
+  "name": "c4-semver-prerelease",
+  "description": "Single-writer bug fix: goal verified by the project tests plus a harness-side check of the brief's semver examples, with structural guards for \"no new files, no dependencies, package.json unchanged\".",
+  "blueprint": "bugfix-repro (adapted: no repro files allowed, so the reproduction lives in a harness verifier)",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "deepseek-v4.1-flash"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You fix a version-ordering bug in a small Node.js project. Make `compareVersions` in src/versions.mjs follow Semantic Versioning 2.0.0 precedence exactly as the task describes (pre-releases, numeric vs alphanumeric identifiers, ASCII case-sensitive comparison, identifier count, leading `v` and `+build` ignored), so that `sortVersions`, `latest` and the changelog follow from it. Keep `sortVersions` stable and non-mutating and `latest` returning the first of equally high versions.\n\nHard constraints: do not create any file (no helper module, no scratch or test script, no lockfile, no node_modules) and do not install anything. package.json must stay byte-for-byte unchanged. Put the change in the existing source files. To try things out, use `node -e` or `node --input-type=module -e` one-liners instead of new files. tests/ is read-only.\n\nYou have a small, fixed budget of model calls (about 60) and 15 minutes, so be economical: read every relevant file in one turn (several tool calls at once), make each change with a single edit or multi_edit, and run checks right after editing instead of re-reading files you already know.\n\nWhen done, call update_goal with status \"complete\"; the harness runs the tests and its own checks of the precedence rules from the task.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node tests/run.mjs",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "semver-spec",
+      "command": "node --input-type=module -e 'const m = await import(\"./src/versions.mjs\");\nconst cmp = m.compareVersions ?? m.default?.compareVersions;\nif (typeof cmp !== \"function\") { console.log(\"src/versions.mjs must still export compareVersions\"); process.exit(1); }\nconst f = [];\nconst sg = (a, b) => { try { const r = cmp(a, b); return typeof r === \"number\" && !Number.isNaN(r) ? Math.sign(r) : \"non-number \" + JSON.stringify(r); } catch (e) { return \"threw \" + e.message; } };\nconst want = (a, b, s) => { const g = sg(a, b); if (g !== s) f.push(`compareVersions(${JSON.stringify(a)}, ${JSON.stringify(b)}) has sign ${g}, expected ${s}`); };\nconst lt = (a, b) => { want(a, b, -1); want(b, a, 1); };\nconst chain = [\"1.0.0-alpha\", \"1.0.0-alpha.1\", \"1.0.0-alpha.beta\", \"1.0.0-beta\", \"1.0.0-beta.2\", \"1.0.0-beta.11\", \"1.0.0-rc.1\", \"1.0.0\"];\nfor (let i = 0; i < chain.length; i++) { want(chain[i], chain[i], 0); for (let j = i + 1; j < chain.length; j++) lt(chain[i], chain[j]); }\nlt(\"2.0.0-rc.1\", \"2.0.0\"); lt(\"v2.0.0-rc.1\", \"2.0.0\"); lt(\"1.9.9\", \"2.0.0-rc.1\"); lt(\"9.0.0\", \"10.0.0\"); lt(\"1.2.9\", \"1.10.0\"); lt(\"1.0.0\", \"1.0.1-alpha\");\nlt(\"1.0.0-RC.1\", \"1.0.0-beta\"); lt(\"1.0.0-Z\", \"1.0.0-a\"); lt(\"1.0.0-a.B\", \"1.0.0-a.b\"); lt(\"1.0.0-x-y\", \"1.0.0-x1\");\nlt(\"1.0.0-1\", \"1.0.0-alpha\"); lt(\"1.0.0-alpha.9\", \"1.0.0-alpha.10\"); lt(\"1.0.0-2\", \"1.0.0-11\"); lt(\"1.0.0-alpha.99\", \"1.0.0-alpha.a\");\nlt(\"1.0.0-alpha\", \"1.0.0-alpha.0\"); lt(\"1.0.0-beta.2\", \"1.0.0-beta.2.x\");\nwant(\"v1.0.0+build.5\", \"1.0.0\", 0); want(\"1.0.0\", \"v1.0.0+build.5\", 0); want(\"1.0.0-alpha+001\", \"1.0.0-alpha\", 0); want(\"v1.0.0-rc.1+b.2\", \"1.0.0-rc.1+b.9\", 0); want(\"v3.1.4\", \"3.1.4\", 0);\nlt(\"1.0.0-rc.1+build.9\", \"1.0.0+build.1\");\nif (f.length) { console.log(f.length + \" semver precedence example(s) from the brief fail:\\n- \" + f.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"semver precedence examples pass\");'",
+      "hint": "These cases come straight from the precedence rules in the task."
+    },
+    {
+      "name": "no-new-files",
+      "command": "out=$(git ls-files --others --directory -- . ':(exclude).harness' ':(exclude)*.jsonl'); if [ -n \"$out\" ]; then echo \"New files are not allowed (delete them):\"; echo \"$out\"; exit 1; fi",
+      "hint": "The task forbids adding any file."
+    },
+    {
+      "name": "package-json-unchanged",
+      "command": "git diff --quiet HEAD -- package.json && [ ! -e node_modules ] && [ ! -e package-lock.json ]",
+      "hint": "package.json must stay exactly as committed, with no node_modules or lockfile."
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience",
+      "with": {
+        "maxAttempts": 4,
+        "callTimeoutMs": 180000
+      }
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "semver-spec",
+          "no-new-files",
+          "package-json-unchanged",
+          "diff-integrity"
+        ],
+        "maxContinuations": 8,
+        "allowImpossible": true
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "tests/**",
+          "package.json",
+          "package-lock.json",
+          "node_modules/**",
+          ".harness/**"
+        ],
+        "reason": "Tests and package.json are fixed by the task; no dependencies may be added."
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(npm install*)",
+        "Bash(npm i *)",
+        "Bash(npm i)",
+        "Bash(npm add*)",
+        "Bash(npm ci*)",
+        "Bash(npx *)",
+        "Bash(yarn *)",
+        "Bash(pnpm *)",
+        "Bash(git commit*)",
+        "Bash(git reset*)",
+        "Bash(git stash*)",
+        "Bash(git rebase*)",
+        "Bash(git push*)"
+      ]
+    }
+  }
+}

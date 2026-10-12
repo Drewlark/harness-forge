@@ -66,6 +66,16 @@ Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check pl
 - **The generic blueprint (G)** is `autonomous-coding` configured only with the test command the brief names (`node test.mjs` or `node tests/run.mjs`).
 - All 16 tasks pass `node bench/exp4/validate.ts`; the runner was dry-run for every arm.
 
+## Composition, as done
+
+16 specs in [`composed/`](composed/), each with the composer's rationale, written by 4 fresh Claude sessions (one task from each family per session) from [`COMPOSER.md`](COMPOSER.md) and the brief, before any paid run. Things to know when reading the result:
+
+- **The composers did not see the starting files.** They were told not to open `bench/`, which also hid each task's `files/`; a user's Claude Code would see the repository. Several guessed export names. [`composed/CHECKS.md`](composed/CHECKS.md) shows every composed verifier passing on the reference solution and failing on the starting files (the "cannot" family aside, where failing tests are expected), so no spec was edited.
+- **Composers wrote checks from the briefs.** Most specs add a verifier written from the brief (for example every rule and example of the spec, a half-up rounding property over many amounts, an export/arity comparison against the first commit). This is part of what composition means here (the composer turns the user's intent into checks), but it is work a strong model did for the small model. The analysis reports it per task.
+- **Common choices:** every spec is a single session with `autonomy/goal` (harness-verified completion with the completion audit), the stuck detector, cheap context masking and a git deny list; none used the outer loop the recommender suggests for backlogs (the composers judged 60 calls too few for fresh episodes). One x-family spec uses an LLM judge (run by the same small model).
+- **A mix-up between composers.** Two composer sessions shared a scratch folder; one overwrote and then restored the other's generator (one line of the x4 spec's prompt list, `impossible-exit`, which its rationale names). The committed x4 spec matches its rationale.
+- **harness-forge's own files** (`.harness/`, e.g. run reports) are removed from the workspace before grading, for arms C, G and A; OpenHands keeps its state outside the workspace. The generic blueprint's auto-continue asks the agent to keep a `DECISIONS.md` in the repository, which counts against it on tasks that forbid new files; that is the generic blueprint's actual behavior.
+
 ## Known limits
 
 - The composer is Claude; a different composer may compose differently. The composer's transcripts are published so this can be judged.

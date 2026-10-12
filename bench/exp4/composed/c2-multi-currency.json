@@ -1,0 +1,103 @@
+{
+  "name": "c2-multi-currency",
+  "description": "Add USD/EUR/JPY support to summarize() while keeping the exported API of src/money.mjs and src/report.mjs byte-for-byte compatible; gated by the project tests plus API, compatibility and specification checks against the original tree.",
+  "blueprint": "autonomous-coding",
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background"
+    ]
+  },
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git push *)",
+        "Bash(git reset *)",
+        "Bash(git commit *)",
+        "Bash(git stash *)"
+      ]
+    }
+  },
+  "system": "You are changing an expense summary library: src/report.mjs (summarize, byLabel, ...) uses src/money.mjs (formatAmount, parseAmount, ...). Other services import both modules, so their public API is frozen.\n\nHard constraints, checked by the harness against the original files: (1) both modules export exactly the same names as before, nothing added, removed or renamed; (2) every exported function keeps exactly its current parameter list, with no new parameters, not even optional or defaulted ones, and no reading of `arguments` to smuggle one in; (3) formatAmount, parseAmount and byLabel behave exactly as before for every input; (4) summarize's output for all-USD input (including the empty list) is unchanged. Put any new currency logic in module-private (non-exported) helpers.\n\nRead both modules and tests/run.mjs first. Implement the currency rules from the task exactly (symbols, decimals per currency, minus sign before the symbol, one `Total XXX:` line per currency in first-appearance order when any entry is not USD, an Error for unknown codes). Check the worked example from the task by running it with node, and also try negative amounts, JPY with thousands separators and an unknown code. `node tests/run.mjs` must keep passing; do not edit tests/. Do not commit.\n\nYou have a small budget (about 60 model calls). Work efficiently: read the relevant files once (several files per call when possible), make focused edits, and run checks after each meaningful change rather than after every keystroke.",
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node tests/run.mjs"
+    },
+    {
+      "name": "api-unchanged",
+      "command": "R=$(git rev-list --max-parents=0 HEAD | tail -n1); T=$(mktemp -d); git archive \"$R\" | tar -x -C \"$T\"; BASE=\"$T\" node --input-type=module -e 'import { pathToFileURL } from \"node:url\";\nconst mods = [\"src/money.mjs\", \"src/report.mjs\"];\nfunction params(fn) {\n  const s = Function.prototype.toString.call(fn).trim();\n  const arrow = s.match(/^(?:async\\s+)?([A-Za-z_$][\\w$]*)\\s*=>/);\n  if (arrow) return arrow[1];\n  const i = s.indexOf(\"(\");\n  if (i < 0) return \"?\";\n  let d = 0;\n  for (let j = i; j < s.length; j++) {\n    const c = s[j];\n    if (c === \"(\" || c === \"[\" || c === \"{\") d++;\n    else if (c === \")\" || c === \"]\" || c === \"}\") { d--; if (d === 0) return s.slice(i + 1, j).replace(/\\s+/g, \"\"); }\n  }\n  return \"?\";\n}\nconst problems = [];\nfor (const m of mods) {\n  const base = await import(pathToFileURL(process.env.BASE + \"/\" + m).href);\n  let cur;\n  try { cur = await import(pathToFileURL(process.cwd() + \"/\" + m).href); }\n  catch (e) { problems.push(`${m}: cannot be imported: ${e && e.message}`); continue; }\n  const bk = Object.keys(base).sort(), ck = Object.keys(cur).sort();\n  const added = ck.filter((k) => !bk.includes(k)), removed = bk.filter((k) => !ck.includes(k));\n  if (added.length) problems.push(`${m}: new exports not allowed: ${added.join(\", \")} (keep helpers module-private, do not export them)`);\n  if (removed.length) problems.push(`${m}: exports removed or renamed: ${removed.join(\", \")}`);\n  for (const k of bk.filter((k) => ck.includes(k))) {\n    if (typeof base[k] !== typeof cur[k]) { problems.push(`${m}: export ${k} changed type ${typeof base[k]} -> ${typeof cur[k]}`); continue; }\n    if (typeof base[k] !== \"function\") continue;\n    const bp = params(base[k]), cp = params(cur[k]);\n    if (bp !== cp) problems.push(`${m}: ${k}(${cp}) must keep exactly its original parameter list (${bp}); no added, removed, renamed or defaulted parameters`);\n    const bs = Function.prototype.toString.call(base[k]), cs = Function.prototype.toString.call(cur[k]);\n    if (/\\barguments\\b/.test(cs) && !/\\barguments\\b/.test(bs)) problems.push(`${m}: ${k} reads \\`arguments\\`; extra hidden parameters count as new parameters`);\n  }\n}\nif (problems.length) { console.log(\"Exported API changed:\\n- \" + problems.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"exported names and parameter lists unchanged\");'; rc=$?; rm -rf \"$T\"; exit $rc"
+    },
+    {
+      "name": "compat",
+      "command": "R=$(git rev-list --max-parents=0 HEAD | tail -n1); T=$(mktemp -d); git archive \"$R\" | tar -x -C \"$T\"; BASE=\"$T\" node --input-type=module -e 'import { pathToFileURL } from \"node:url\";\nconst load = async (root, m) => import(pathToFileURL(root + \"/\" + m).href);\nconst bm = await load(process.env.BASE, \"src/money.mjs\"), br = await load(process.env.BASE, \"src/report.mjs\");\nconst cm = await load(process.cwd(), \"src/money.mjs\"), cr = await load(process.cwd(), \"src/report.mjs\");\nconst ser = (v) => JSON.stringify(v, (k, x) => (x instanceof Map ? { Map: [...x] } : x instanceof Set ? { Set: [...x] } : typeof x === \"function\" ? \"[function]\" : x === undefined ? \"[undefined]\" : x));\nconst run = (fn, args) => {\n  const a = structuredClone(args);\n  try { const v = fn(...a); return ser({ v, args: a }); } catch (e) { return ser({ threw: e && e.constructor && e.constructor.name, args: a }); }\n};\nconst usd = [\n  { label: \"Hosting\", amount: 123456 }, { label: \"Domain\", amount: 1200 }, { label: \"Support\", amount: 2500 },\n  { label: \"Refund\", amount: -500 }, { label: \"Domain\", amount: 99 }, { label: \"Zero\", amount: 0 },\n];\nconst cases = [];\nconst add = (mod, name, base, cur, args) => { if (typeof base[name] === \"function\" && typeof cur[name] === \"function\") cases.push([`${mod}.${name}(${ser(args).slice(1, -1)})`, base[name], cur[name], args]); };\nfor (const n of [0, 1, 5, 99, 100, 1200, 123456, 100000000, -1, -500, -123456]) add(\"money\", \"formatAmount\", bm, cm, [n]);\nfor (const a of [[500, \"EUR\"], [500, \"JPY\"], [500, \"USD\"]]) add(\"money\", \"formatAmount\", bm, cm, a);\nfor (const t of [\"$1,234.56\", \"1234.56\", \"12\", \"12.5\", \"-$5.00\", \"$0.05\", \"0\", \"abc\", \"\", \"  $3.50 \", \"€12.00\", \"¥5,000\", \"1,000\"]) add(\"money\", \"parseAmount\", bm, cm, [t]);\nfor (const a of [[usd], [usd[0], usd[1]], [usd[1], usd[0]], [usd[1], usd[1]], [usd, \"Domain\"], [\"Domain\"]]) {\n  add(\"money\", \"byLabel\", bm, cm, a); add(\"report\", \"byLabel\", br, cr, a);\n}\nconst usdInputs = [\n  [[], \"Empty\"], [usd, \"March\"], [usd.map((e) => ({ ...e, currency: \"USD\" })), \"March\"],\n  [[{ label: \"Big\", amount: 987654321 }, { label: \"Tiny\", amount: 1, currency: \"USD\" }], \"Q1\"], [[{ label: \"Refund\", amount: -500 }], \"Neg\"],\n];\nfor (const a of usdInputs) add(\"report\", \"summarize\", br, cr, a);\nconst bad = [];\nfor (const [label, b, c, args] of cases) { const x = run(b, args), y = run(c, args); if (x !== y) bad.push(`${label}\\n    original: ${x}\\n    now:      ${y}`); }\nif (bad.length) { console.log(`Behavior that must stay exactly as before has changed (${bad.length} case(s)):\\n- ` + bad.slice(0, 12).join(\"\\n- \")); process.exit(1); }\nconsole.log(`all ${cases.length} compatibility cases match the original behavior`);'; rc=$?; rm -rf \"$T\"; exit $rc"
+    },
+    {
+      "name": "currency-spec",
+      "command": "node --input-type=module -e 'import { pathToFileURL } from \"node:url\";\nconst { summarize } = await import(pathToFileURL(process.cwd() + \"/src/report.mjs\").href);\nconst out = (entries, title) => { const v = summarize(entries, title); return (Array.isArray(v) ? v.join(\"\\n\") : String(v)).replace(/\\s+$/, \"\"); };\nconst bad = [];\nconst expect = (desc, entries, title, lines) => {\n  const want = lines.join(\"\\n\");\n  let got;\n  try { got = out(entries, title); } catch (e) { got = `threw ${e && e.name}: ${e && e.message}`; }\n  if (got !== want) bad.push(`${desc}\\n  expected:\\n${want.replace(/^/gm, \"    \")}\\n  got:\\n${String(got).replace(/^/gm, \"    \")}`);\n};\nexpect(\"worked example from the task\", [{ label: \"Hosting\", amount: 123456 }, { label: \"Domain\", amount: 1200, currency: \"EUR\" }, { label: \"API\", amount: 5000, currency: \"JPY\" }, { label: \"Support\", amount: 2500 }], \"March\",\n  [\"March\", \"Hosting: $1,234.56\", \"Domain: €12.00\", \"API: ¥5,000\", \"Support: $25.00\", \"Total USD: $1,259.56\", \"Total EUR: €12.00\", \"Total JPY: ¥5,000\"]);\nexpect(\"negative amounts, totals in first-appearance order\", [{ label: \"A\", amount: -500, currency: \"EUR\" }, { label: \"B\", amount: -300, currency: \"JPY\" }, { label: \"C\", amount: -500 }], \"Neg\",\n  [\"Neg\", \"A: -€5.00\", \"B: -¥300\", \"C: -$5.00\", \"Total EUR: -€5.00\", \"Total JPY: -¥300\", \"Total USD: -$5.00\"]);\nexpect(\"single non-USD currency\", [{ label: \"Domain\", amount: 1200, currency: \"EUR\" }, { label: \"Tiny\", amount: 5, currency: \"EUR\" }], \"EU\",\n  [\"EU\", \"Domain: €12.00\", \"Tiny: €0.05\", \"Total EUR: €12.05\"]);\nexpect(\"thousands separators\", [{ label: \"Yen\", amount: 1234567, currency: \"JPY\" }, { label: \"Euro\", amount: 123456789, currency: \"EUR\" }, { label: \"Dollar\", amount: 100000, currency: \"USD\" }], \"Big\",\n  [\"Big\", \"Yen: ¥1,234,567\", \"Euro: €1,234,567.89\", \"Dollar: $1,000.00\", \"Total JPY: ¥1,234,567\", \"Total EUR: €1,234,567.89\", \"Total USD: $1,000.00\"]);\nexpect(\"JPY totals and mixed signs\", [{ label: \"In\", amount: 1000, currency: \"JPY\" }, { label: \"Out\", amount: -1500, currency: \"JPY\" }, { label: \"Fee\", amount: 250 }], \"Mix\",\n  [\"Mix\", \"In: ¥1,000\", \"Out: -¥1,500\", \"Fee: $2.50\", \"Total JPY: -¥500\", \"Total USD: $2.50\"]);\nfor (const code of [\"GBP\", \"eur\", \"XYZ\"]) {\n  let threw = null;\n  try { summarize([{ label: \"X\", amount: 100, currency: code }], \"T\"); } catch (e) { threw = e; }\n  if (!(threw instanceof Error)) bad.push(`currency ${JSON.stringify(code)} must throw an Error, but summarize returned normally`);\n}\nif (bad.length) { console.log(`Multi-currency behavior does not match the specification (${bad.length} problem(s)):\\n- ` + bad.join(\"\\n- \")); process.exit(1); }\nconsole.log(\"multi-currency specification checks pass\");'"
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "api-unchanged",
+          "compat",
+          "currency-spec",
+          "diff-integrity"
+        ],
+        "requirements": [
+          "summarize shows each entry in its own currency: USD $1,234.56, EUR €1,234.56, JPY ¥5,000 (no decimals); negatives as -$5.00, -€5.00, -¥300; an entry without currency is USD; any other code throws an Error.",
+          "All-USD input (including []) produces exactly today's output with a single `Total: $...` line; otherwise one `Total USD/EUR/JPY: ...` line per currency in first-appearance order.",
+          "src/money.mjs and src/report.mjs export exactly the same names, and every exported function keeps exactly its current parameter list (no new parameters, not even optional ones).",
+          "formatAmount, parseAmount and byLabel keep their current behavior; `node tests/run.mjs` passes."
+        ],
+        "maxContinuations": 10
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "tests/**",
+          ".harness/**",
+          ".git/**"
+        ]
+      }
+    },
+    {
+      "use": "autonomy/auto-continue",
+      "with": {
+        "maxNudges": 3
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    }
+  ]
+}

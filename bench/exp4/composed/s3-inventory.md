@@ -1,0 +1,9 @@
+# s3-inventory: rationale
+
+**Shape:** an autonomous-coding single writer with `autonomy/goal`, stuck detection, resilience, protected tests and a git/dangerous-command guard. The recommender suggested bugfix-repro, but its "add a repro test file" step matters less than the brief's real point: the user wants the whole spec, and the tests cover only part of it.
+
+**Done is proven by:** because the project's tests are known to be weak, the harness owns an executable version of the specification as the `spec` verifier. It is an inline `node -e` script covering every clause in the brief: onHand and available, UNKNOWN_SKU, DUPLICATE_ORDER with a null sku, object-order checking, the INVALID_QUANTITY cases (0, -1, 1.5, '2', plus NaN and null), INSUFFICIENT_STOCK including the exactly-available case, all-or-nothing behaviour with the order id still unused, release returning true and then false, commit, UNKNOWN_ORDER, restock creating SKUs and rejecting bad quantities, order-id reuse after release and after commit, multi-order totals, and that every error is an InventoryError with code and sku. I validated it against a reference implementation (passes) and five single-bug mutants (each fails with a precise message). The gate also runs `node test.mjs` and diff-integrity. The goal's requirement list and completion audit keep the agent working clause by clause, not just until the tests pass.
+
+**Structure:** test.mjs is protected. Git history-rewriting commands are denied. Impossible is disabled because the spec is consistent and feasible.
+
+**Left out:** auto-continue (redundant with the goal, and it would write DECISIONS.md into the repo), a judge (the executable spec check is stronger and cheaper than an LLM judge on a 60-call budget), git-checkpoints and subagents. The context strategy is `mask`.

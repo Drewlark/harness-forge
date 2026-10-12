@@ -1,0 +1,93 @@
+{
+  "name": "b1-todo-core",
+  "description": "Single-writer session that works through the 8 PLAN.md items in order, ticks each one when done, keeps node test.mjs green; completion = tests pass + every box ticked + tests not weakened.",
+  "blueprint": "autonomous-coding",
+  "model": {
+    "provider": "openai-compatible",
+    "model": "deepseek-v4.1-flash"
+  },
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background",
+      "bash_output",
+      "bash_kill"
+    ]
+  },
+  "system": "You are a careful engineer working in a small JavaScript todo app (todo.mjs: TodoList class, parse.mjs: quick-add line parser, format.mjs: plain-text rendering, test.mjs: the tests).\nPLAN.md lists eight changes. Start by reading PLAN.md and the three source files and test.mjs. Then do the items one at a time, in order:\n1. Re-read the item and implement exactly what it describes (follow its wording precisely: names, formats, edge cases).\n2. Run `node test.mjs`. It must pass before you move on. If an item intentionally changes behaviour that an existing test asserts, update that assertion to the new behaviour PLAN.md describes; never delete or skip tests.\n3. Tick that item in PLAN.md by changing its `- [ ]` to `- [x]` (change nothing else in PLAN.md).\nTick an item only after it is implemented and the tests pass. Adding tests for new behaviour is welcome. Do not create stray files.\nWhen all eight are ticked and `node test.mjs` passes, re-check each item against the code, then call update_goal with status \"complete\".",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "hint": "Fix the code (or the assertion an item intentionally changed) until node test.mjs passes."
+    },
+    {
+      "name": "plan-ticked",
+      "command": "node -e 'const t = require(\"fs\").readFileSync(\"PLAN.md\", \"utf8\").split(\"\\n\"); const open = t.filter((l) => /^\\s*[-*] \\[ \\]/.test(l)); const done = t.filter((l) => /^\\s*[-*] \\[[xX]\\]/.test(l)).length;\nif (open.length || done < 8) { console.log(`PLAN.md: ${done} item(s) ticked, ${open.length} still open (all 8 must be done and ticked):\\n` + open.join(\"\\n\")); process.exit(1); } console.log(\"PLAN.md: all items ticked\");'"
+    },
+    {
+      "name": "tests-not-weakened",
+      "command": "R=$(git rev-list --max-parents=0 HEAD); a=$(git show \"$R:test.mjs\" | grep -cE '\\b(assert|test|it)\\b'); b=$(grep -cE '\\b(assert|test|it)\\b' test.mjs); [ \"$b\" -ge \"$a\" ] || { echo \"test.mjs now has fewer test/assert lines ($b) than at the start ($a). Do not delete or weaken tests.\"; exit 1; }"
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "plan-ticked",
+          "tests-not-weakened",
+          "diff-integrity"
+        ],
+        "maxContinuations": 12
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          ".harness/**",
+          ".git/**"
+        ]
+      }
+    }
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit *)",
+        "Bash(git push *)",
+        "Bash(git reset *)",
+        "Bash(git stash *)",
+        "Bash(git rebase *)"
+      ]
+    }
+  }
+}

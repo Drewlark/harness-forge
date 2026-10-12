@@ -1,0 +1,6 @@
+# c4-semver-prerelease: rationale
+
+- **Shape:** a single-writer bug fix (`bugfix-repro`, adapted). The usual "write a repro file" step is not allowed here, because the brief forbids new files. The reproduction lives in the harness instead: the `semver-spec` verifier is a `node -e` check of every precedence rule and example in the brief, including the full alpha…rc chain, ASCII case order (`RC` < `beta`), numeric < alphanumeric, identifier count, and `v`/`+build` being ignored.
+- **Done =** `autonomy/goal` verifies `node tests/run.mjs` + `semver-spec` + `no-new-files` (untracked files, excluding `.harness/`) + `package-json-unchanged` (no node_modules or lockfile either) + diff-integrity. After that, it audits each requirement, which covers the stability rules for `sortVersions` and `latest`.
+- **Structural guards for the limits:** protected paths on `tests/**`, `package.json`, lockfile and node_modules. Permission rules deny npm/npx/yarn/pnpm installs and git commit/reset/stash, because a commit would hide a new file from the verifiers. The prompt points the agent to `node -e` one-liners instead of scratch files.
+- **Left out:** auto-continue (its DECISIONS.md note would create a file), judges, and checkpoints.

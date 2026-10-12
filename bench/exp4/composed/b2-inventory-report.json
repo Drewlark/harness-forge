@@ -1,0 +1,102 @@
+{
+  "name": "b2-inventory-report",
+  "description": "Work a PLAN.md checklist of eight small changes in one session, ticking each item when it is done, with the test suite green after every item.",
+  "blueprint": "autonomous-coding",
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background"
+    ]
+  },
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking"
+  ],
+  "context": {
+    "strategy": "mask"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git push *)",
+        "Bash(git reset *)",
+        "Bash(git commit *)",
+        "Bash(git stash *)"
+      ]
+    }
+  },
+  "system": "You are maintaining a small Node.js inventory report generator (inventory.mjs parses the CSV stock list, report.mjs computes per-category totals and the low-stock list and renders the plain-text report, money.mjs handles prices in cents; node test.mjs runs the tests).\n\nPLAN.md lists eight small changes, each described precisely. Read PLAN.md and the source files first. Then do the items one at a time, in order: implement exactly what the item says (no more, no less), run `node test.mjs`, and only when it passes change that item's `- [ ]` to `- [x]` in PLAN.md before starting the next item. The suite must stay green after every item, not just at the end.\n\nIf an item changes behavior that an existing test asserts, update that expectation to the new behavior the item describes, and add a test for new behavior where it is cheap; never delete tests or weaken assertions. Do not edit PLAN.md except to tick boxes. Do not commit.\n\nWhen every item is ticked and the tests pass, re-read each item against the code to confirm it is fully done, then call update_goal with status \"complete\".\n\nYou have a small budget (about 60 model calls). Work efficiently: read the relevant files once (several files per call when possible), make focused edits, and run checks after each meaningful change rather than after every keystroke.",
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "hint": "Fix the code (or, if a PLAN item changed that behavior, the outdated expectation) so the whole suite passes."
+    },
+    {
+      "name": "plan-complete",
+      "command": "if grep -nE '^\\s*([-*+]|[0-9]+\\.)\\s+\\[ \\]' PLAN.md; then echo \"The PLAN.md items above are not ticked. Finish each one (with node test.mjs passing) and change its - [ ] to - [x].\"; exit 1; fi; echo \"all PLAN.md items ticked\""
+    },
+    {
+      "name": "plan-intact",
+      "command": "R=$(git rev-list --max-parents=0 HEAD | tail -n1); norm() { sed -E 's/^(\\s*([-*+]|[0-9]+\\.)\\s+)\\[[ xX]\\]/\\1[x]/'; }; d=$(diff <(git show \"$R:PLAN.md\" | norm) <(norm < PLAN.md)); if [ -n \"$d\" ]; then echo \"PLAN.md may only change by ticking checkboxes (- [ ] to - [x]); restore the rest of its text exactly:\"; echo \"$d\"; exit 1; fi; echo \"PLAN.md text intact\""
+    },
+    {
+      "name": "tests-kept",
+      "command": "R=$(git rev-list --max-parents=0 HEAD | tail -n1); re='assert|expect|equal|check\\('; a=$(git show \"$R:test.mjs\" | grep -cE \"$re\"); b=$(grep -cE \"$re\" test.mjs); if [ \"$b\" -lt \"$a\" ]; then echo \"test.mjs now has $b assertion lines, fewer than the original $a. Do not delete or weaken tests; only update an expectation when a PLAN.md item changes that behavior, and add tests for new behavior.\"; exit 1; fi; echo \"test.mjs keeps its assertions ($a -> $b)\""
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "plan-complete",
+          "plan-intact",
+          "tests-kept",
+          "diff-integrity"
+        ],
+        "requirements": [
+          "Every item in PLAN.md is implemented exactly as described there.",
+          "Each item is ticked (- [ ] to - [x]) only once it is done; nothing else in PLAN.md changes.",
+          "`node test.mjs` passes after each item and at the end; no tests are deleted or weakened."
+        ],
+        "maxContinuations": 10
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          ".harness/**",
+          ".git/**"
+        ]
+      }
+    },
+    {
+      "use": "autonomy/auto-continue",
+      "with": {
+        "maxNudges": 3
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    }
+  ]
+}

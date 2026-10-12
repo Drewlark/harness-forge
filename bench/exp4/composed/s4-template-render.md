@@ -1,0 +1,6 @@
+# s4-template-render: rationale
+
+- **Shape:** a single writer (trimmed `autonomous-coding`). The user asked for "the whole specification, not only the parts the tests check", so the verification has to go beyond `node test.mjs`.
+- **Done =** `autonomy/goal` with these verifiers: the shipped tests; `spec-examples`, a harness-side `node -e` check of every example and rule in the brief; and `tests-untouched`. The spec check covers String() conversion with 0/false/null/missing, all five HTML escapes, triple braces with spaces, dotted paths through null/primitive values, `.`, array/empty/object/truthy/falsy sections, inverted sections, nesting, the context-stack lookup where the first context with the key wins even if its value is falsy, and the SyntaxError cases. I checked it against a reference implementation (passes) and a naive one (fails). The goal's audit before acceptance then goes through the rules requirement by requirement.
+- **Integrity:** test.mjs is a protected path. The git denylist keeps HEAD as the baseline. The prompt recommends a tokenizer plus a recursive renderer with an explicit context stack, and economical tool use to fit the 60-call budget.
+- **Left out:** an LLM judge (too costly; the executable spec check is stronger), subagents, and checkpoints.
