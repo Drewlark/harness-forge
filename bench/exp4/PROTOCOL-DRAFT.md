@@ -32,7 +32,7 @@ From the [Agent Arena cost-performance Pareto frontier](https://arena.ai/leaderb
 
 Both arms use the provider's default reasoning settings.
 
-**Routing and caching.** Each model is pinned to one upstream host (`provider.order` with `allow_fallbacks: false`), the same for every arm, so a run's requests are never spread over hosts and lose the cache. Experiment 3 showed that unpinned routing switched hosts within most runs on one model. Real harnesses built from these components cache 95 to 99% of input. The pilot checks that both arms reach at least 90% on the pinned host.
+**Routing and caching.** Each model is pinned to its maker's own endpoint on OpenRouter, the same for every arm, with fallbacks off, so a run's requests are never spread over hosts and lose the cache: `{"deepseek/deepseek-v4.1-flash": {"order": ["DeepSeek"], "allow_fallbacks": false}, "xiaomi/mimo-v2.6-flash": {"order": ["Xiaomi"], "allow_fallbacks": false}}` (runner option `--routing`, enforced by the proxy). Prices there (per million tokens, input / cached input / output): DeepSeek $0.15 / $0.003 / $0.60; Xiaomi $0.14 / $0.0028 / $0.28. First-party endpoints also avoid third-party hosts that may serve a modified model; for MiMo the cheapest host is Darkbloom, the host that dropped gpt-oss tool calls in experiment 3. Experiment 3 showed that unpinned routing switched hosts within most runs on one model. Real harnesses built from these components cache 95 to 99% of input; the pilot checks that every arm reaches at least 90% on the pinned hosts, and if one does not, that is reported before the main run.
 
 ## Tasks: workflows where the intent matters
 
