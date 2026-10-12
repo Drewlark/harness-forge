@@ -1,0 +1,5 @@
+{
+  "id": "L2-formula-engine",
+  "family": "backlog",
+  "summary": "Long backlog with dependencies: 20 changes to a ~1000-line spreadsheet formula engine, where three early refactors (errors as values, ranges as values, recalculation on change with evaluation counts) underpin later features (cycles, precedents, lookup and conditional functions, absolute refs and copying, named ranges, change notifications, display/CSV); each ticked in PLAN.md under global rules, keeping all existing behaviour in BEHAVIOR.md working; the repo's tests are a 40% subset of a held-out suite."
+}

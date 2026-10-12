@@ -1,0 +1,5 @@
+{
+  "id": "L1-issue-tracker",
+  "family": "backlog",
+  "summary": "Long backlog: 25 precisely specified changes (validation, store behaviour, query language, formatting, CSV/JSON) to a ~1300-line issue-tracker library, each to be ticked in PLAN.md, under global rules (TrackerError codes, copies, atomic failures), while keeping all existing behaviour in BEHAVIOR.md working; the repo's tests are a 40% subset of a held-out suite."
+}
