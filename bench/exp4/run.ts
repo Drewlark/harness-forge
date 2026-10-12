@@ -387,7 +387,7 @@ async function main() {
   const upstream = v.dry ? await fakeOpenRouter() : undefined;
   const proxies = new Map<string, RunningProxy>();
   for (const m of models) {
-    proxies.set(m, await startOpenRouterProxy({ apiKey: key === PLACEHOLDER_KEY ? '' : key, upstream, routing: routing[m], maxRunCostUsd: limits.maxRunCost, maxRunRequests: limits.maxCalls }));
+    proxies.set(m, await startOpenRouterProxy({ apiKey: key === PLACEHOLDER_KEY ? '' : key, upstream, routing: routing[m], maxRunCostUsd: limits.maxRunCost, maxRunRequests: limits.maxCalls, maxOutputTokens: 32768 }));
   }
   const cells = shuffle(
     models.flatMap((model) => tasks.flatMap((task) => arms.flatMap((arm) => Array.from({ length: Number(v.trials) }, (_, i) => ({ model, task, arm, trial: i + 1 }))))),

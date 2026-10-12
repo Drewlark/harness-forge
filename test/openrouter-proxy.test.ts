@@ -74,3 +74,19 @@ test('proxy refuses requests after a run reaches its model-call limit', async ()
     await up.close();
   }
 });
+
+test('proxy lowers requested output tokens above its cap, for every harness alike', async () => {
+  const up = await fakeOpenRouter();
+  const proxy = await startOpenRouterProxy({ apiKey: 'k', upstream: up.url, maxOutputTokens: 32768 });
+  try {
+    const post = (body: object) => fetch(`${proxy.baseUrl('r')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', messages: [], ...body }) });
+    await post({ max_tokens: 1_000_000 });
+    await post({ max_completion_tokens: 4096 });
+    assert.equal(up.seen[0].body.max_tokens, 32768);
+    assert.equal(up.seen[1].body.max_completion_tokens, 4096);
+  } finally {
+    await proxy.close();
+    await up.close();
+  }
+});
+

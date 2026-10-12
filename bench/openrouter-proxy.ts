@@ -9,6 +9,9 @@
  * - Budget: a run whose recorded spend reaches its cap gets HTTP 402 on later requests, and so
  *   does a run that has made its maximum number of model calls (the same step limit for every
  *   harness, including ones that have no setting for it).
+ * - Output cap: `max_tokens` / `max_completion_tokens` above the cap are lowered to it, the same
+ *   for every harness. (Some harnesses request the model's full advertised output length, which
+ *   can exceed what the pinned upstream accepts, so OpenRouter finds no endpoint.)
  * - Key isolation: the key lives only in this process. Harnesses get a base URL of the form
  *   http://127.0.0.1:<port>/run/<runId>/api/v1 and any placeholder key.
  *
@@ -41,6 +44,8 @@ export interface ProxyOptions {
   maxRunCostUsd?: number;
   /** Per-run cap on chat completion requests; later requests get HTTP 402. */
   maxRunRequests?: number;
+  /** Requested output tokens above this are lowered to it (max_tokens and max_completion_tokens). */
+  maxOutputTokens?: number;
   onRequest?: (r: ProxiedRequest) => void;
 }
 
@@ -99,6 +104,9 @@ export async function startOpenRouterProxy(o: ProxyOptions): Promise<RunningProx
         stream = !!body.stream;
         body.usage = { ...(body.usage ?? {}), include: true };
         if (o.routing) body.provider = o.routing;
+        if (o.maxOutputTokens !== undefined) {
+          for (const k of ['max_tokens', 'max_completion_tokens']) if (typeof body[k] === 'number' && body[k] > o.maxOutputTokens) body[k] = o.maxOutputTokens;
+        }
         raw = JSON.stringify(body);
       } catch {
         // Not JSON: forward unchanged and let OpenRouter answer.
