@@ -231,7 +231,7 @@ async function main() {
   const budget = Number(v.budget);
   const maxRunCost = Number(v['max-run-cost']);
   const out = path.resolve(v.out!);
-  const transcriptsDir = v.transcripts ? path.resolve(v.transcripts) : path.join(path.dirname(out), 'transcripts');
+  const transcriptsDir = v.transcripts ? path.resolve(v.transcripts) : out.replace(/\.jsonl$/, '') + '-transcripts';
   mkdirSync(path.dirname(out), { recursive: true });
 
   const done = new Set(readRecords(out).map((r) => r.runId));
