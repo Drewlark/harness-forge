@@ -36,6 +36,21 @@ test('loop: tool call → result → final answer', async () => {
   assert.equal(result.usage.toolCalls, 1);
 });
 
+test('a reply with only reasoning is not a final answer: the loop nudges, then gives up after repeated empties', async () => {
+  const reasoningOnly = { id: 'm', model: 't', content: [{ type: 'thinking' as const, text: "Let's inspect the repository." }], stopReason: 'end_turn' as const, usage: { inputTokens: 10, outputTokens: 5 } };
+  const env = new MemoryEnvironment({ 'a.txt': 'hello' });
+  const provider = new ScriptedProvider([reasoningOnly, { toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] }, { text: 'It says hello.' }]);
+  const r = await runAgent({ provider, model: 't', env, tools: fsTools() }, 'what does a.txt say?');
+  assert.equal(r.status, 'completed');
+  assert.equal(r.finalText, 'It says hello.');
+  assert.match(JSON.stringify(provider.requests[1].messages), /last response was empty/);
+
+  const stubborn = new ScriptedProvider([reasoningOnly], { onExhausted: 'repeat-last' });
+  const r2 = await runAgent({ provider: stubborn, model: 't', env, tools: fsTools() }, 'go');
+  assert.equal(r2.status, 'error');
+  assert.match(r2.reason ?? '', /consecutive empty responses/);
+});
+
 test('edit requires read first and detects ambiguity', async () => {
   const env = new MemoryEnvironment({ 'a.ts': 'x = 1\nx = 1\n' });
   const provider = new ScriptedProvider([

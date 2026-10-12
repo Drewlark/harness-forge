@@ -334,7 +334,9 @@ export class Session implements SessionHandle {
 
         // Unrecognized / empty model states never silently loop (see Mastra #21897, ADK #5054).
         // An unrecognized stop reason with content is treated as end-of-turn (so it goes through stop hooks, never auto-continues).
-        const empty = response.content.length === 0 && response.stopReason !== 'pause_turn';
+        // A response with only reasoning (no text, no tool call) is empty too: reasoning models
+        // sometimes stop after thinking, and treating that as a final answer ends the run with nothing done.
+        const empty = response.stopReason !== 'pause_turn' && !textOf(response.content).trim() && toolCallsOf(response.content).length === 0;
         if (response.stopReason === 'other') await this.runHooks('degraded', { kind: 'model-state', detail: `unrecognized stopReason, empty=${empty}` });
         if (empty) {
           this.emptyResponses++;

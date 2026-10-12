@@ -82,4 +82,7 @@ The README reports the stage 1 result whatever it is. A stage 2 improvement is r
 
 ## Deviations
 
-None yet.
+Both were made after the infrastructure pilot and before any calibration or main-run result was seen.
+
+1. **Replacement rule clarified.** In the infrastructure pilot, gpt-oss-20b sometimes replied with reasoning only (no text, no tool call), and the harness-forge arms ended or stalled on it. That is model behavior that harnesses handle differently, not an infrastructure failure, so it is not grounds for replacing the model: "cannot complete it" means only rejected requests, tool calls that never parse, or runs with zero model calls. Replacing a model because harness-forge handled it badly would bias the experiment toward harness-forge. Model inclusion is decided by calibration alone.
+2. **A harness-forge bug fixed before the main run.** The same pilot showed that harness-forge's session loop treated a reply containing only reasoning as the agent's final answer, so arm A ended after one turn having done nothing. The loop already re-prompts on empty replies (twice, then ends the run with an error); it did not count reasoning-only replies as empty. This was fixed (a reply with no text and no tool call is empty), with a unit test, before the main run. The main run uses the fixed code; the infrastructure pilot's records were made before the fix. The fix is general (it applies to any model and both harness-forge arms) and does not touch the tasks or mini-swe-agent. Without it, the main run would have measured a known bug.

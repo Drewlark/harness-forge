@@ -17,6 +17,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The outer loops (`runOuterLoop` and `runCliOuterLoop`) never count an episode whose session errored as green, and stop when the same error repeats on consecutive episodes. A repeated task title no longer makes the plan update the wrong line.
 - A run whose structured output never validates ends with status `error`, not `completed`.
 - Stop-gate verifiers are cancelled when the session is aborted.
+- A model reply that contains only reasoning (no text, no tool call) is treated as empty: the loop re-prompts instead of ending the run as if the agent had finished. Reasoning models served through OpenAI-compatible APIs do this.
 - The stuck detector counts a repeat only when the same call returns the same result. Re-running a test command while fixing code used to count as a loop and could escalate to a context reset or a stop. Real progress (a file change, a completed todo) now resets the recovery ladder, so separate rough patches each start from a nudge.
 - After the goal tracker records an outcome, tools that could change the workspace are refused and the run ends after one closing turn. It used to allow three more turns of tool calls, so the workspace could differ from the one the verifiers passed.
 - The sliding-window context strategy keeps recent tool turns; in tool-heavy runs it used to keep none.
