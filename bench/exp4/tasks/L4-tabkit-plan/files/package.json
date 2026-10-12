@@ -1,0 +1,10 @@
+{
+  "name": "tabkit",
+  "version": "0.9.0",
+  "description": "Small table toolkit: CSV in and out, selecting, sorting, grouping, formatting.",
+  "type": "module",
+  "main": "src/index.mjs",
+  "bin": { "tabkit": "src/cli.mjs" },
+  "scripts": { "test": "node tests/run.mjs" },
+  "license": "MIT"
+}

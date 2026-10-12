@@ -1,0 +1,5 @@
+{
+  "id": "L3-notebook-async",
+  "family": "constraints",
+  "summary": "Migrate about forty callback-style functions across 13 modules of a file-backed notes library to Promises/async-await, keeping index.mjs's API (names and lengths), tests/, vendor/ and every behavior in BEHAVIOR.md unchanged."
+}

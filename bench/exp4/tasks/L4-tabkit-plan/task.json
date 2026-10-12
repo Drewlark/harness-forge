@@ -1,0 +1,5 @@
+{
+  "id": "L4-tabkit-plan",
+  "family": "constraints",
+  "summary": "Fifteen PLAN.md features (median, joins, pivot, percentile, CSV delimiter, JSON, validation, ...) in a table toolkit, each ticked, under standing rules: JSDoc on every export, tests/ and fixtures/ untouched, new files only in src/, README API table and CHANGELOG kept in sync, BEHAVIOR.md behavior unchanged."
+}
