@@ -4,3 +4,10 @@ openai_gpt-oss-20b__10-next-version__M__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__15-fix-ledger__F__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__08-cron-next__A__t1#1
 qwen_qwen3-coder-30b-a3b-instruct__21-fix-sliding-window__M__t1#1
+openai_gpt-oss-20b__23-fix-order-workflow__A__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__06-markdown-table__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__12-template-render__F__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__08-cron-next__F__t1#1
+openai_gpt-oss-20b__12-template-render__M__t1#1
+qwen_qwen3-coder-30b-a3b-instruct__18-unit-convert__A__t1#1
+openai_gpt-oss-20b__20-leaderboard__A__t1#1
