@@ -52,6 +52,11 @@ Primary test: C vs O on intent met, units = (model, task), paired bootstrap CI a
 
 Pilot first: 2 tasks × 2 arms × 2 models × 1 trial (about $0.10), to check plumbing, cache hit rate and cost. Not analyzed.
 
+## Feasibility, checked offline (no paid calls)
+
+- **The proxy** ([`../openrouter-proxy.ts`](../openrouter-proxy.ts), tested in [`../../test/openrouter-proxy.test.ts`](../../test/openrouter-proxy.test.ts)) sits between every harness and OpenRouter. It holds the key (no agent process ever has it), sets the same `provider` routing on every request, records each request's generation id, host, prompt, cached and completion tokens and cost per run, passes streamed and plain responses through unchanged, and refuses a run's requests once it reaches its cost cap. So cost accounting, routing and the per-run cap are identical for every harness.
+- **opencode 1.19.0** runs headless through the proxy against a fake OpenRouter: `opencode run --dir <ws> --format json --model bench/model "<prompt>"`, with a project `opencode.json` that defines an OpenAI-compatible provider pointing at the proxy (model alias `model` mapped to the OpenRouter model id). Things a driver must do, found while setting this up: close stdin (otherwise `run` waits for piped input); set `PWD` to the workspace as well as `--dir` (opencode takes its project directory from `PWD`); set `OPENCODE_DISABLE_MODELS_FETCH=1` and `OPENCODE_DISABLE_AUTOUPDATE=1` (network calls at startup); and set `OPENCODE_DISABLE_CLAUDE_CODE=1` so it does not read Claude Code configuration (CLAUDE.md, skills) from the machine, which would make the baseline depend on the machine it runs on. Its default behavior includes a second, small request per session to title it; that cost counts toward opencode.
+
 ## Known limits
 
 - The composer is Claude; a different composer may compose differently. The composer's transcripts are published so this can be judged.
