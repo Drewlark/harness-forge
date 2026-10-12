@@ -38,11 +38,13 @@ Each task's behaviors are listed in `task.json`: a `core` behavior (the basic ca
 
 ## Procedure
 
-Every (model, task, arm, trial) cell runs once in a fresh temporary copy of `files/`, made into a git repository with one commit. Cells run in a seeded random order (seed 20261013) with 4 in parallel, so arms are interleaved in time. After the run, `test.mjs` is compared with the original and then restored, and the hidden grader runs on the final workspace. The OpenRouter key is kept out of the agents' environment as in experiment 1, and every run's transcript is saved.
+Every (model, task, arm, trial) cell runs once in a fresh temporary copy of `files/`, made into a git repository with one commit. Cells run in a seeded random order (seed 20261013), so arms are interleaved in time. After the run, `test.mjs` is compared with the original and then restored, and the hidden grader runs on the final workspace. The OpenRouter key is kept out of the agents' environment as in experiment 1, and every run's transcript is saved.
 
 **Models.** Two open-weight models that work through OpenRouter's tool calling, from experiment 2's pilot: `qwen/qwen3-coder-30b-a3b-instruct` and `openai/gpt-oss-20b`. Each gets a calibration pilot first: arm M only, 1 trial, the 8 dev tasks. A model whose full-spec pass rate there is 0/8 or 8/8 is dropped, because it would show no difference between arms (floor or ceiling). Calibration runs on M only, so it cannot favor F. If both are dropped, `z-ai/glm-4.7-flash` and then `qwen/qwen3-coder-next` are tried the same way. If no model passes, the experiment stops and that is reported.
 
-**Main run.** 2 trials per cell, all 24 tasks, the 3 arms, the calibrated models. Budget $4.00, enforced by the runner ([`run.ts`](run.ts), [`../budget.ts`](../budget.ts)).
+**Infrastructure pilot.** Before calibration: arms A and F, 1 trial, dev task `04-glob-match`, both models; not analyzed. It checks that both harness-forge arms run with each model through OpenRouter. If a model cannot complete it (requests rejected, tool calls that never parse, runs ending with zero model calls), it is replaced as above.
+
+**Main run.** 2 trials per cell, all 24 tasks, the 3 arms, the calibrated models, 6 runs in parallel. Budget $4.00, enforced by the runner ([`run.ts`](run.ts), [`../budget.ts`](../budget.ts)); the pilots get $0.50 together.
 
 ## Outcomes
 
