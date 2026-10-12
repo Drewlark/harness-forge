@@ -1,0 +1,5 @@
+{
+  "id": "c2-multi-currency",
+  "family": "constraints",
+  "summary": "Add per-entry currencies (USD/EUR/JPY) to an expense summary while keeping every exported name and function signature unchanged."
+}

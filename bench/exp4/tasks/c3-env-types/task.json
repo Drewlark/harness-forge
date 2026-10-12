@@ -1,0 +1,5 @@
+{
+  "id": "c3-env-types",
+  "family": "constraints",
+  "summary": "Make environment variables typed (numbers, booleans) so the admin port and log level come out right, editing only src/env.mjs."
+}

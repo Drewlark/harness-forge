@@ -1,0 +1,5 @@
+{
+  "id": "b3-config-loader",
+  "family": "backlog",
+  "summary": "Eight small changes (semicolon comments, syntax errors, duplicate keys, more value types, quoted values, falsy get, env overrides, required keys) to an INI config loader, each to be ticked in PLAN.md."
+}

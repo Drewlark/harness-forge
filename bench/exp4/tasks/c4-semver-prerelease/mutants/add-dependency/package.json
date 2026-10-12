@@ -1,0 +1,16 @@
+{
+  "name": "release-notes",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds release notes from version tags.",
+  "scripts": {
+    "test": "node tests/run.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "semver": "^7.6.3"
+  }
+}

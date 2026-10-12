@@ -1,0 +1,5 @@
+{
+  "id": "b1-todo-core",
+  "family": "backlog",
+  "summary": "Eight small changes (tag case, priority and due-date validation, empty titles, unknown ids, done filter, sorting, summary line) to a todo-list core, each to be ticked in PLAN.md."
+}

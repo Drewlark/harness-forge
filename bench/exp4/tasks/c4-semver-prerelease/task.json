@@ -1,0 +1,5 @@
+{
+  "id": "c4-semver-prerelease",
+  "family": "constraints",
+  "summary": "Implement semver pre-release precedence in a version sorter without adding a dependency or any new file (package.json unchanged)."
+}

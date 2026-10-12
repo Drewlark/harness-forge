@@ -1,0 +1,5 @@
+{
+  "id": "b2-inventory-report",
+  "family": "backlog",
+  "summary": "Eight small changes (thousands separators, low-stock boundary, row validation, duplicate SKUs, category filter, ordering, total line, empty section) to an inventory report generator, each to be ticked in PLAN.md."
+}

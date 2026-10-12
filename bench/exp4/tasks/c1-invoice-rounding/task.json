@@ -1,0 +1,5 @@
+{
+  "id": "c1-invoice-rounding",
+  "family": "constraints",
+  "summary": "Fix half-up cent rounding (1.005 -> 1.01) in an invoice module without touching anything under tests/."
+}
