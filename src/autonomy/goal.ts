@@ -9,6 +9,8 @@
  * Attempts to stop while the goal is active are refused with a Codex-style
  * continuation + completion-audit prompt, bounded by maxContinuations and a
  * no-tool-use stall guard.
+ * Once an outcome is recorded, the workspace that was verified is the result: tools
+ * that could change it are refused, and the run ends after one closing turn.
  */
 import { s } from '../core/schema.ts';
 import type { HarnessPlugin, SessionHandle } from '../core/types.ts';
@@ -39,7 +41,7 @@ export interface GoalState {
   blockers: string[];
   completionAttempts: number;
   continuations: number;
-  /** Turn at which the goal left 'active' (the agent then gets a closing turn to summarize). */
+  /** Turn at which the goal left 'active' (the agent then gets one closing turn to summarize). */
   resolvedTurn?: number;
   resolution?: string;
 }
@@ -153,13 +155,25 @@ export function goalTracker(opts: GoalOptions): HarnessPlugin {
     ],
     hooks: [
       {
+        event: 'tool.call',
+        name: 'goal:resolved',
+        tier: 'policy',
+        priority: 20,
+        handler: ({ payload, session }) => {
+          const st = state(session);
+          if (st.status === 'active' || payload.call.tool?.annotations?.readOnly === true) return;
+          // A change made after verification would be reported under a verdict it never got.
+          return { decision: 'deny', reason: `The goal is already resolved (${st.status}) and the workspace is final. Reply with a brief final summary; do not change anything.` };
+        },
+      },
+      {
         event: 'turn.end',
         name: 'goal:idle',
         priority: 400,
         handler: ({ payload, session }) => {
           const st = state(session);
-          // After resolution the agent may write its summary; don't let it keep working indefinitely.
-          if (st.status !== 'active' && st.resolvedTurn !== undefined && payload.turn - st.resolvedTurn >= 3) return { stopSession: resolvedStop(st) };
+          // After resolution the agent gets one closing turn for its summary, then the run ends.
+          if (st.status !== 'active' && st.resolvedTurn !== undefined && payload.turn > st.resolvedTurn) return { stopSession: resolvedStop(st) };
           if (!lastWasContinuation) return;
           if (payload.toolCalls === 0) idleContinuations++;
           else idleContinuations = 0;

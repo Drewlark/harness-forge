@@ -2,7 +2,8 @@
  * Stuck detection + recovery ladder.
  *
  * Long autonomous runs rarely crash; they spin. Signals:
- *  - repeat:       identical tool call (name + input) N times in a sliding window
+ *  - repeat:       identical tool call (name + input) that got an identical result, N times
+ *                  in a sliding window. Re-running a check whose output changed is not a loop.
  *  - error-loop:   the same error text returned repeatedly
  *  - error-streak: many consecutive failing tool calls
  *  - oscillation:  a file returns to a previous content state (A→B→A edits)
@@ -10,6 +11,8 @@
  *  - stop-churn:   the agent keeps trying to stop while gates keep refusing
  *
  * Recovery escalates: nudge → replan → fresh context (handoff) → stronger model → stop & notify.
+ * Real progress (a file change, a completed todo) resets the ladder, so separate rough patches
+ * in a long run each start again from a nudge instead of accumulating toward a stop.
  */
 import { createHash } from 'node:crypto';
 import type { HarnessPlugin, HookOutcome, ModelProvider, SessionHandle } from '../core/types.ts';
@@ -26,7 +29,7 @@ export type RecoveryStep =
   | { kind: 'stop'; notify?: boolean };
 
 export interface StuckDetectorOptions {
-  repeatThreshold?: number; // default 3 identical calls
+  repeatThreshold?: number; // default 3 identical calls with identical results
   repeatWindow?: number; // last N calls considered, default 12
   errorLoopThreshold?: number; // same error text, default 3
   errorStreakThreshold?: number; // consecutive errors, default 6
@@ -79,6 +82,7 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
   const progress = (turn: number) => {
     lastProgressTurn = turn;
     stopAttemptsSinceProgress = 0;
+    level = 0;
   };
 
   function recover(signal: StuckSignal, detail: string, session: SessionHandle): HookOutcome | void {
@@ -117,7 +121,7 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
         priority: 850,
         handler: async ({ payload, session }) => {
           const { call, result } = payload;
-          const key = hash({ n: call.name, i: call.input });
+          const key = hash({ n: call.name, i: call.input, r: hash(result.content ?? '') });
           recentCalls.push(key);
           if (recentCalls.length > repeatWindow) recentCalls.shift();
 
@@ -201,7 +205,10 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
           recentCalls.length = 0;
           errorCounts.clear();
           errorStreak = 0;
-          progress(session.turn);
+          // A context reset is a recovery step, not progress: keep the ladder level so a
+          // run that is still stuck afterwards escalates instead of starting over.
+          lastProgressTurn = session.turn;
+          stopAttemptsSinceProgress = 0;
         },
       },
     ],

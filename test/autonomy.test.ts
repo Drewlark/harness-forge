@@ -22,6 +22,8 @@ import { jsonlJournal, loadJournal, resumeInput } from '../src/autonomy/journal.
 import { runOuterLoop, markdownTaskSource } from '../src/autonomy/outer-loop.ts';
 import { loopJudge } from '../src/autonomy/loop-judge.ts';
 import { gitCheckpoints } from '../src/autonomy/checkpoint.ts';
+import { defineTool } from '../src/tools/define.ts';
+import { s } from '../src/core/schema.ts';
 import type { AgentEvent, Message } from '../src/core/types.ts';
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'hf-auto-'));
@@ -113,6 +115,25 @@ test('goalTracker: verified completion, repeated blocker, continuation, idle sta
   assert.equal(r3.status, 'stuck');
 });
 
+test('goalTracker: after a verified completion the workspace is final and the run ends after one closing turn', async () => {
+  const env = new MemoryEnvironment({ 'out.txt': 'verified' });
+  const v = customVerifier('out', async ({ env }) => (await env.readFile('out.txt')) === 'verified');
+  const provider = new ScriptedProvider(
+    [
+      { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done' } }] },
+      { toolCalls: [{ name: 'write', input: { path: 'out.txt', content: 'changed after verification' } }] },
+      { toolCalls: [{ name: 'write', input: { path: 'out.txt', content: 'changed again' } }] },
+    ],
+    { onExhausted: 'repeat-last' },
+  );
+  const events: AgentEvent[] = [];
+  const r = await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [goalTracker({ objective: 'x', verifiers: [v] })], sinks: [(e) => events.push(e)] }, 'x');
+  assert.equal(r.status, 'completed');
+  assert.equal(await env.readFile('out.txt'), 'verified');
+  assert.equal(provider.requests.length, 2, 'one closing turn, then the run ends');
+  assert.match(JSON.stringify(events.filter((e) => e.type === 'tool.end')), /already resolved/);
+});
+
 test('stuckDetector nudges on repeated calls and eventually stops as stuck', async () => {
   const env = new MemoryEnvironment({ 'a.txt': 'same' });
   const provider = new ScriptedProvider([{ toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] }], { onExhausted: 'repeat-last' });
@@ -132,6 +153,32 @@ test('stuckDetector nudges on repeated calls and eventually stops as stuck', asy
   assert.equal(r.status, 'stuck');
   assert.match(JSON.stringify(provider.requests.map((q) => q.messages.at(-1))), /same tool call several times/);
   assert.ok(events.filter((e) => e.type === 'custom' && e.name === 'stuck').length >= 3);
+});
+
+test('stuckDetector does not call a repeated check a loop when its result changes', async () => {
+  // Re-running the same test command while fixing code is normal; only same call + same output is a loop.
+  let n = 0;
+  const check = defineTool<Record<string, never>>({ name: 'check', description: 'run the tests', inputSchema: s.object({}), execute: async () => `failures: ${10 - n++}` });
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: 'check', input: {} }] }], { onExhausted: 'repeat-last' });
+  const signals: string[] = [];
+  await runAgent(
+    { provider, model: 't', env: new MemoryEnvironment(), tools: [check], maxTurns: 8, plugins: [stuckDetector({ repeatThreshold: 3, cooldownTurns: 1, noProgressTurns: 0 })], sinks: [(e) => e.type === 'custom' && e.name === 'stuck' && signals.push((e.data as any).signal)] },
+    'go',
+  );
+  assert.deepEqual(signals, []);
+});
+
+test('stuckDetector restarts its recovery ladder after real progress', async () => {
+  // Two separate rough patches, with a file change between them: both get the first rung (nudge).
+  const env = new MemoryEnvironment({ 'a.txt': 'same' });
+  const read = { toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] };
+  const provider = new ScriptedProvider([read, read, read, { toolCalls: [{ name: 'write', input: { path: 'b.txt', content: 'progress' } }] }, read, read, read, { text: 'done' }]);
+  const steps: string[] = [];
+  await runAgent(
+    { provider, model: 't', env, tools: fsTools(), plugins: [stuckDetector({ repeatThreshold: 3, cooldownTurns: 1, noProgressTurns: 0 })], sinks: [(e) => e.type === 'custom' && e.name === 'stuck' && steps.push((e.data as any).step)] },
+    'go',
+  );
+  assert.deepEqual(steps, ['nudge', 'nudge']);
 });
 
 test('stuckDetector detects edit oscillation', async () => {

@@ -17,6 +17,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - The outer loops (`runOuterLoop` and `runCliOuterLoop`) never count an episode whose session errored as green, and stop when the same error repeats on consecutive episodes. A repeated task title no longer makes the plan update the wrong line.
 - A run whose structured output never validates ends with status `error`, not `completed`.
 - Stop-gate verifiers are cancelled when the session is aborted.
+- The stuck detector counts a repeat only when the same call returns the same result. Re-running a test command while fixing code used to count as a loop and could escalate to a context reset or a stop. Real progress (a file change, a completed todo) now resets the recovery ladder, so separate rough patches each start from a nudge.
+- After the goal tracker records an outcome, tools that could change the workspace are refused and the run ends after one closing turn. It used to allow three more turns of tool calls, so the workspace could differ from the one the verifiers passed.
 - The sliding-window context strategy keeps recent tool turns; in tool-heavy runs it used to keep none.
 - The CLI engine's SIGKILL escalation stays armed after the CLI process exits, so a child that ignores SIGTERM is still killed with its process group.
 - Cost accounting uses the longest matching price-table prefix. `claude-opus-5-5` had been priced as Opus 5, and `claude-haiku-5-5` and the Mythos models at $0, which disabled dollar budgets on those models.
