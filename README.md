@@ -20,6 +20,8 @@ That study also shows the most common way unattended agents fail. In 35 failed r
 
 Production harnesses handle some of this, but each one is a fixed design. Different tasks need different controls: a bug fix needs a reproduction and protected tests, an overnight backlog needs fresh-context episodes and git checkpoints, and a research report needs a judge instead of a test suite. Each control also costs tokens and was added to make up for something a model could not do, and those assumptions go stale as models improve; Anthropic has removed harness features from Claude Code for exactly this reason ([research/01 §1](research/01-production-harness-internals.md)). So the controls should be separate parts you can add, remove and measure.
 
+None of this shows that harnesses built with this toolkit score better than Claude Code, Codex or any other agent; they have not been benchmarked against them. The evidence shows that harness choices change results and that the best choice depends on the model and the task. The reasonable response is to measure a harness on your own tasks instead of assuming it helps, and the toolkit is built to make that measurement cheap.
+
 ## What it does
 
 **1. The harness decides when the task is done, not the model.** The agent can claim the work is complete, blocked or impossible, but a claim of completion is accepted only after the harness runs your checks (test commands, file checks, a rubric judge in a fresh context, a scan of the diff for weakened tests). If the checks fail, the failure output goes back to the agent and the run continues. Every run ends with a typed status (`completed`, `unverified`, `blocked`, `impossible`, `stuck`, `budget_exceeded`, …), so a script can tell "finished and verified" apart from "stopped".
@@ -196,6 +198,7 @@ This is a v0.1 research project, not production software.
 - All 754 cited URLs in the research were checked: no fabricated citations, and the quantitative claims spot-checked against their sources matched.
 
 **Not verified:**
+- Whether the blueprints improve results, over a minimal loop or over existing agents. The only comparison run so far (three easy tasks, one trial each) found no difference in success between `minimal` and `autonomous-coding`, with `autonomous-coding` costing about twice as much. No benchmark has been run.
 - bwrap and Docker sandboxes: only their generated arguments are tested; they have not been run on a real Linux host or Docker daemon. On Linux without bwrap, `auto` falls back to an unsandboxed local environment with a warning.
 - The Codex engine and overlay, and the OpenAI-compatible provider, are tested against documented formats and fake clients, not live services.
 - Remote sandboxes (E2B, Daytona, Modal) have an adapter interface but no implementations.
