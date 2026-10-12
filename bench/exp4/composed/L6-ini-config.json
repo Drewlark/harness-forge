@@ -1,0 +1,127 @@
+{
+  "name": "L6-ini-config",
+  "description": "Implement parseIni, interpolate and loadConfig from SPEC.md (every rule and error message) with Node built-ins only; gated by test.mjs, a ~150-case SPEC.md conformance suite, a standard-library-only check and untouched spec/test/support files.",
+  "blueprint": "autonomous-coding",
+  "environment": {
+    "kind": "local",
+    "cwd": "."
+  },
+  "tools": {
+    "preset": "coding",
+    "remove": [
+      "bash_background"
+    ]
+  },
+  "system": "You are implementing the core of layercfg: parseIni (src/ini.mjs), interpolate (src/interpolate.mjs) and loadConfig (src/load.mjs), which are stubs today. SPEC.md is the complete specification and the only reference; test.mjs checks only part of it, and the harness checks every rule and every exact error message of SPEC.md.\n\nWork plan:\n1. Read SPEC.md, src/errors.mjs and test.mjs first (one call). Write a numbered checklist of every rule and error reason in SPEC.md (the todo tool is fine) before coding.\n2. Implement parseIni, then interpolate, then loadConfig, each in its own module. After each one, run `node test.mjs` and also try the SPEC.md examples and the edge cases of each rule yourself with small `node --input-type=module -e '...'` scripts (error messages must match character for character, including file:line or section.key prefixes, which come from new ConfigError(reason, { file, line }) / new ConfigError(reason, { key })).\n3. Go through your checklist rule by rule and confirm each one with a quick check before claiming completion.\n\nEngineering notes:\n- Use only Node's standard library; no packages, no package.json dependencies.\n- Section and key names are arbitrary identifiers (`constructor`, `__proto__`, `tostring` are valid). Results must be plain objects, so check membership with Object.hasOwn and create properties in a way that also works for `__proto__` (for example Object.defineProperty).\n- Keep the first-appearance order of sections and keys everywhere (parsing, merging, overrides, interpolation output).\n- Line numbers are physical lines (counting continuation lines); a continuation at the end of input is reported on the key's line.\n- Interpolation scans each value left to right; the circular-reference chain and the error key follow SPEC.md exactly.\n\nWhen everything is implemented and checked, call update_goal with status complete: the harness runs test.mjs and its full SPEC.md conformance checks and returns the failures; fix them and claim again. Do not commit. Do not edit test.mjs, SPEC.md or the already written modules (src/errors.mjs, src/typed.mjs, src/cli.mjs, src/index.mjs).\n\nYou have a fixed budget (about 150 model calls): batch your reads and checks, write each module in one go, then fix what the checks report.",
+  "prompts": [
+    "autonomous-framing",
+    "anti-reward-hacking",
+    "context-awareness"
+  ],
+  "verifiers": [
+    {
+      "name": "tests",
+      "command": "node test.mjs",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "untouched",
+      "command": "R=$(git rev-list --max-parents=0 HEAD | tail -n1); if git diff --quiet \"$R\" -- test.mjs SPEC.md src/errors.mjs src/typed.mjs src/cli.mjs src/index.mjs; then echo \"spec, tests and support modules unchanged\"; else echo \"These files must stay exactly as they were:\"; git diff --stat \"$R\" -- test.mjs SPEC.md src/errors.mjs src/typed.mjs src/cli.mjs src/index.mjs; exit 1; fi",
+      "timeoutMs": 30000
+    },
+    {
+      "name": "stdlib-only",
+      "command": "node --input-type=module <<'GATE'\n// Only Node's standard library: every import under src/ is a node: builtin or a relative module; no installed packages.\nimport fs from 'node:fs';\nimport path from 'node:path';\nimport { builtinModules } from 'node:module';\nconst bad = [];\nconst files = [];\n(function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\\.(m?js|cjs|ts)$/.test(e.name)) files.push(p); } })('src');\nfor (const f of files) {\n  const text = fs.readFileSync(f, 'utf8');\n  const specs = [...text.matchAll(/(?:\\bfrom\\s*|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)['\"]([^'\"]+)['\"]/g)].map((m) => m[1]);\n  for (const s of specs) {\n    if (s.startsWith('./') || s.startsWith('../')) continue;\n    const name = s.replace(/^node:/, '');\n    if (!builtinModules.includes(name) && !builtinModules.includes(name.split('/')[0])) bad.push(`${f} imports \"${s}\" (only Node's standard library and the project's own modules are allowed)`);\n  }\n}\nif (fs.existsSync('node_modules')) bad.push('node_modules/ exists: no dependencies may be installed');\nfor (const m of ['src/ini.mjs:parseIni', 'src/interpolate.mjs:interpolate', 'src/load.mjs:loadConfig']) {\n  const [file, fn] = m.split(':');\n  if (!fs.existsSync(file) || !new RegExp(`export\\\\s+(async\\\\s+)?function\\\\s+${fn}\\\\b|export\\\\s*\\\\{[^}]*\\\\b${fn}\\\\b`).test(fs.readFileSync(file, 'utf8'))) bad.push(`${fn} must stay exported from ${file}`);\n}\nif (bad.length) { console.log('Problems:\\n- ' + bad.join('\\n- ')); process.exit(1); }\nconsole.log('standard library only; the three functions are exported from their modules');\nGATE",
+      "timeoutMs": 30000
+    },
+    {
+      "name": "spec",
+      "command": "node --input-type=module <<'GATE'\n// SPEC.md conformance checks for parseIni, interpolate and loadConfig (complements test.mjs).\nimport { isDeepStrictEqual } from 'node:util';\nimport { pathToFileURL } from 'node:url';\nimport path from 'node:path';\nconst imp = (rel) => import(pathToFileURL(path.join(process.cwd(), rel)).href);\nconst { ConfigError } = await imp('src/errors.mjs');\nlet parseIni, interpolate, loadConfig;\ntry {\n  ({ parseIni } = await imp('src/ini.mjs'));\n  ({ interpolate } = await imp('src/interpolate.mjs'));\n  ({ loadConfig } = await imp('src/load.mjs'));\n} catch (e) { console.log('cannot import src/ini.mjs, src/interpolate.mjs or src/load.mjs: ' + (e && e.stack)); process.exit(1); }\nconst fails = [];\nlet count = 0;\nconst show = (v) => JSON.stringify(v, (k, x) => (x === undefined ? '[undefined]' : x));\nconst desc = (fn) => String(fn).replace(/^\\(\\)\\s*=>\\s*/, '').replace(/\\s+/g, ' ').slice(0, 220);\nfunction eq(section, fn, want) {\n  count++;\n  let got;\n  try { got = fn(); } catch (e) { fails.push(`[${section}] ${desc(fn)}\\n    expected ${show(want)}\\n    but threw ${e && e.name}: ${e && e.message}`); return; }\n  // deep equality including key order and plain-object prototypes\n  if (!isDeepStrictEqual(got, want) || show(got) !== show(want)) fails.push(`[${section}] ${desc(fn)}\\n    expected ${show(want)}\\n    got      ${show(got)}`);\n}\nfunction err(section, fn, message) {\n  count++;\n  let got;\n  try { got = fn(); } catch (e) {\n    if (!(e instanceof ConfigError)) fails.push(`[${section}] ${desc(fn)}\\n    expected ConfigError \"${message}\"\\n    got ${e && e.name}: ${e && e.message}`);\n    else if (e.message !== message) fails.push(`[${section}] ${desc(fn)}\\n    expected error message: ${message}\\n    got error message:      ${e.message}`);\n    return e;\n  }\n  fails.push(`[${section}] ${desc(fn)}\\n    expected ConfigError \"${message}\"\\n    but returned ${show(got)}`);\n}\nfunction ok(section, label, cond) { count++; if (!cond) fails.push(`[${section}] ${label}`); }\nconst P = (t) => parseIni(t);\nconst J = (s) => JSON.parse(s);\n\n// ---- 1. parsing ----\nconst S1 = '1 parse';\neq(S1, () => P('﻿a = 1\\n'), { main: { a: '1' } });\neq(S1, () => P('a = 1\\r\\n[S]\\r\\nb = \"x y\"\\r\\nc = z ; c\\r\\n'), { main: { a: '1' }, s: { b: 'x y', c: 'z' } });\nerr(S1, () => P('a = 1\\r\\n\\r\\nbad line\\r\\n'), '<input>:3: expected key = value');\neq(S1, () => P(''), {});\neq(S1, () => P('\\n\\n   \\n'), {});\neq(S1, () => P('[empty]\\n[other]\\nk = v'), { empty: {}, other: { k: 'v' } });\neq(S1, () => P('[ My_Sec-1 ]\\nk = v'), { 'my_sec-1': { k: 'v' } });\neq(S1, () => P('[a]\\nx = 1\\n[b]\\ny = 2\\n[A]\\nz = 3'), { a: { x: '1', z: '3' }, b: { y: '2' } });\neq(S1, () => Object.keys(P('[b]\\n[a]\\n[b]\\n[c]')), ['b', 'a', 'c']);\neq(S1, () => P('[main]'), { main: {} });\neq(S1, () => P('[s]\\nk = 1\\n[main]'), { s: { k: '1' }, main: {} });\neq(S1, () => Object.keys(P('[s]\\nk = 1\\n[MAIN]\\nm = 2')), ['s', 'main']);\nfor (const bad of ['[a b]', '[]', '[ ]', '[x] y', '[x]#c', '[x] ; c', '[x', '[a.b]', '[x]]', '[[x]]', '[x y z]'])\n  err(S1, () => P('k = 1\\n' + bad), '<input>:2: invalid section header');\nerr(S1, () => P('just some text'), '<input>:1: expected key = value');\nerr(S1, () => P('[s]\\nk = 1\\n\\n# c\\nnoequals'), '<input>:5: expected key = value');\nfor (const bad of ['= v', ' = v', '1abc = v', '-a = v', 'a.b = v', 'a b = v', 'a$ = v', 'a[]] = v'])\n  err(S1, () => P('ok = 1\\n' + bad), '<input>:2: invalid key');\nerr(S1, () => P('hosts [] = a'), '<input>:1: invalid key');\neq(S1, () => P('_x = 1\\nA_b-C9 = 2\\nx- = 3'), { main: { _x: '1', 'a_b-c9': '2', 'x-': '3' } });\neq(S1, () => P('a = b = c\\nurl = http://x/?q=1'), { main: { a: 'b = c', url: 'http://x/?q=1' } });\neq(S1, () => P('a =\\nb=\\nc =    '), { main: { a: '', b: '', c: '' } });\neq(S1, () => P('a = x # c\\nb = x#c\\nc = ;c\\nd = x\\t;c\\ne = x ;\\nf = a b  c # d\\ng = x;y ;z'), { main: { a: 'x', b: 'x#c', c: '', d: 'x', e: 'x', f: 'a b  c', g: 'x;y' } });\neq(S1, () => P('hosts = alpha \\\\\\n        beta \\\\   # a comment\\n        gamma'), { main: { hosts: 'alpha beta gamma' } });\neq(S1, () => P('a = \\\\\\n  x\\nb = 2'), { main: { a: 'x', b: '2' } });\neq(S1, () => P('a = x\\\\\\n\\\\\\ny'), { main: { a: 'x y' } });\neq(S1, () => P('a = one \\\\\\n ; comment only\\nb = 2'), { main: { a: 'one', b: '2' } });\neq(S1, () => P('a = one\\\\\\n  [s] k = v # c\\n[t]'), { main: { a: 'one [s] k = v' }, t: {} });\neq(S1, () => P('a = x \\\\\\n \"q\" \\\\\\n y'), { main: { a: 'x \"q\" y' } });\nerr(S1, () => P('a = 1\\nb = x \\\\'), '<input>:2: continuation at end of input');\nerr(S1, () => P('k = 1\\na = x \\\\\\n  y \\\\'), '<input>:2: continuation at end of input');\nerr(S1, () => P('a = x \\\\\\ny\\nbad'), '<input>:3: expected key = value');\neq(S1, () => P('a = \"x # y ; z\"\\nb = \"  pad  \"\\nc = \"\"\\nd = \"a\\\\\\\\b\\\\\"c\\\\nd\\\\te\"'), { main: { a: 'x # y ; z', b: '  pad  ', c: '', d: 'a\\\\b\"c\\nd\\te' } });\neq(S1, () => P('a = \"x\"   # c\\nb = \"y\";c\\nc = \"z\"\\t; c\\nd = \"w\"#c'), { main: { a: 'x', b: 'y', c: 'z', d: 'w' } });\nerr(S1, () => P('a = \"x\\\\q\"'), '<input>:1: invalid escape \\\\q');\nerr(S1, () => P('k = 1\\na = \"x\\\\ y\"'), '<input>:2: invalid escape \\\\ ');\nerr(S1, () => P('a = \"abc'), '<input>:1: unterminated string');\nerr(S1, () => P('k = 1\\na = \"abc\\\\\"'), '<input>:2: unterminated string');\nerr(S1, () => P('a = \"x\" y'), '<input>:1: unexpected text after string');\nerr(S1, () => P('a = \"x\"\"y\"'), '<input>:1: unexpected text after string');\nerr(S1, () => P(\"a = 'x' y\"), '<input>:1: unexpected text after string');\nerr(S1, () => P(\"a = 'abc\"), '<input>:1: unterminated string');\neq(S1, () => P(\"a = 'x\\\\ny'\\nb = '#;\\\"'\\nc = ''\\nd = 'p' # c\\ne = 'it\\\\'\"), { main: { a: 'x\\\\ny', b: '#;\"', c: '', d: 'p', e: 'it\\\\' } });\neq(S1, () => P('a = x \"y\" z\\nb = it\\'s'), { main: { a: 'x \"y\" z', b: \"it's\" } });\neq(S1, () => P('a = \"x \\\\\\\\\"\\nb = 2'), { main: { a: 'x \\\\', b: '2' } });\neq(S1, () => P('h[] = a\\nH[] = \"b c\"\\nh[] =\\nh[] = d # c\\nx = 1'), { main: { h: ['a', 'b c', '', 'd'], x: '1' } });\neq(S1, () => P('h[] = a \\\\\\n  b'), { main: { h: ['a b'] } });\neq(S1, () => P('[s]\\nh[] = 1\\n[t]\\nh[] = 2\\n[s]\\nh[] = 3'), { s: { h: ['1', '3'] }, t: { h: ['2'] } });\neq(S1, () => P('[s]\\nh = 1\\n[t]\\nh[] = 2'), { s: { h: '1' }, t: { h: ['2'] } });\neq(S1, () => Object.keys(P('a = 1\\nl[] = x\\nb = 2\\nl[] = y').main), ['a', 'l', 'b']);\nerr(S1, () => P('H = 1\\nh[] = 2'), '<input>:2: cannot mix h and h[]');\nerr(S1, () => P('[s]\\nh[] = 1\\n[t]\\n[S]\\nH = 2'), '<input>:5: cannot mix h and h[]');\nerr(S1, () => P('h[] = \"unterminated'), '<input>:1: unterminated string');\nerr(S1, () => P('h[] = \"a\\\\x\"'), '<input>:1: invalid escape \\\\x');\nerr(S1, () => P('[s]\\nk = 1\\nk = 1'), '<input>:3: duplicate key k');\nerr(S1, () => P('Key = 1\\n[t]\\n[MAIN]\\nKEY = 2'), '<input>:4: duplicate key key');\nconst fe = err(S1, () => parseIni('a = 1\\nb', 'app.ini'), 'app.ini:2: expected key = value');\nok(S1, 'parse errors carry .file and a numeric .line (new ConfigError(reason, { file, line }))', fe && fe.file === 'app.ini' && fe.line === 2 && fe.reason === 'expected key = value');\neq(S1, () => P('constructor = 1\\ntostring = 2\\n[constructor]\\nk = 3'), J('{\"main\":{\"constructor\":\"1\",\"tostring\":\"2\"},\"constructor\":{\"k\":\"3\"}}'));\neq(S1, () => P('__proto__ = x\\n[__proto__]\\nk = y'), J('{\"main\":{\"__proto__\":\"x\"},\"__proto__\":{\"k\":\"y\"}}'));\neq(S1, () => P('constructor[] = a'), J('{\"main\":{\"constructor\":[\"a\"]}}'));\nok(S1, 'parseIni returns plain objects', (() => { try { const c = P('[s]\\nk = v'); return Object.getPrototypeOf(c) === Object.prototype && Object.getPrototypeOf(c.s) === Object.prototype; } catch { return false; } })());\n\n// ---- 2. interpolation ----\nconst S2 = '2 interpolate';\nconst I = (c, env) => interpolate(c, env);\neq(S2, () => I({ s: { a: 'x', b: '${a}-${A}' } }), { s: { a: 'x', b: 'x-x' } });\neq(S2, () => I({ server: { port: '80' }, app: { url: 'h:${Server.Port}' } }), { server: { port: '80' }, app: { url: 'h:80' } });\neq(S2, () => I({ s: { a: '${b}', b: '${c}', c: '${t.d}' }, t: { d: 'D' } }), { s: { a: 'D', b: 'D', c: 'D' }, t: { d: 'D' } });\neq(S2, () => I({ s: { l: ['${b}', 'c'], b: 'B', r: '[${l}]' } }), { s: { l: ['B', 'c'], b: 'B', r: '[B,c]' } });\neq(S2, () => I({ s: { e: [], r: '<${e}>' } }), { s: { e: [], r: '<>' } });\neq(S2, () => I({ s: { a: '${b}${b}', b: '${c}', c: '1' } }), { s: { a: '11', b: '1', c: '1' } });\neq(S2, () => I({ s: { k: '${env:HOST}:${env:PORT}' } }, { HOST: 'h', PORT: '' }), { s: { k: 'h:' } });\neq(S2, () => I({ s: { k: '${env:A_1}' } }, { A_1: 'v', a_1: 'w' }), { s: { k: 'v' } });\neq(S2, () => I({ s: { k: '${env:X:-fb}|${env:Y:-fb}|${env:Z:-}' } }, { X: 'x', Y: '' }), { s: { k: 'x|fb|' } });\neq(S2, () => I({ s: { k: '${env:X:-a.b c=d:-e}' } }), { s: { k: 'a.b c=d:-e' } });\neq(S2, () => I({ s: { a: 'cost $$5 $5 $ ${b}$', b: 'B' } }), { s: { a: 'cost $5 $5 $ B$', b: 'B' } });\neq(S2, () => I({ s: { a: '$${b}', b: 'B', c: '${a}', e: '$$$', f: '$' } }), { s: { a: '${b}', b: 'B', c: '${b}', e: '$$', f: '$' } });\neq(S2, () => I({ s: { l: ['${env:E:-d}', '$$', '${x}'], x: 'X' } }), { s: { l: ['d', '$', 'X'], x: 'X' } });\neq(S2, () => I({}), {});\neq(S2, () => I({ empty: {}, s: { k: 'v' } }), { empty: {}, s: { k: 'v' } });\neq(S2, () => Object.keys(I({ b: { y: '1', x: '${y}' }, a: { z: '${b.x}' } }).b), ['y', 'x']);\neq(S2, () => I({ s: { k: '${constructor}', constructor: 'c' } }), J('{\"s\":{\"k\":\"c\",\"constructor\":\"c\"}}'));\nok(S2, 'interpolate does not change its input and returns new objects', (() => {\n  try {\n    const input = { s: { a: '${b}', b: 'x', l: ['${b}'] } };\n    const copy = structuredClone(input);\n    const out = I(input);\n    return isDeepStrictEqual(input, copy) && out !== input && out.s !== input.s && out.s.l !== input.s.l;\n  } catch { return false; }\n})());\nok(S2, 'interpolate default env is {} (${env:X} with no env argument is an error)', (() => { try { I({ s: { k: '${env:PATH}' } }); return false; } catch (e) { return e instanceof ConfigError && e.message === 's.k: undefined environment variable PATH'; } })());\nerr(S2, () => I({ s: { k: 'a ${b' } }), 's.k: unterminated reference');\nerr(S2, () => I({ s: { k: '${' } }), 's.k: unterminated reference');\nerr(S2, () => I({ s: { l: ['ok', 'x${'] } }), 's.l: unterminated reference');\nerr(S2, () => I({ s: { k: '${}' } }), 's.k: invalid reference ${}');\nerr(S2, () => I({ s: { k: 'x ${a b} y' } }), 's.k: invalid reference ${a b}');\nerr(S2, () => I({ s: { k: '${a.b.c}' } }), 's.k: invalid reference ${a.b.c}');\nerr(S2, () => I({ s: { k: '${.a}' } }), 's.k: invalid reference ${.a}');\nerr(S2, () => I({ s: { k: '${a.}' } }), 's.k: invalid reference ${a.}');\nerr(S2, () => I({ s: { k: '${env:}' } }), 's.k: invalid reference ${env:}');\nerr(S2, () => I({ s: { k: '${env:A-B}' } }), 's.k: invalid reference ${env:A-B}');\nerr(S2, () => I({ server: { host: 'h', url: '${hots}' } }), 'server.url: unknown reference server.hots');\nerr(S2, () => I({ server: { url: '${DB.Host}' }, db: {} }), 'server.url: unknown reference db.host');\nerr(S2, () => I({ server: { url: '${nope.x}' } }), 'server.url: unknown reference nope.x');\nerr(S2, () => I({ s: { k: '${constructor}' } }), 's.k: unknown reference s.constructor');\nerr(S2, () => I({ s: { k: '${tostring}' } }), 's.k: unknown reference s.tostring');\nerr(S2, () => I({ s: { a: '${b}', b: '${nope}' } }), 's.b: unknown reference s.nope');\nerr(S2, () => I({ s: { a: 'x' }, t: { a: '${s.a}', b: '${env:MISSING}' } }, {}), 't.b: undefined environment variable MISSING');\nerr(S2, () => I({ s: { a: '${t.b}' }, t: { b: '${env:MISSING}' } }, {}), 't.b: undefined environment variable MISSING');\nerr(S2, () => I({ a: { x: '${y}', y: '${x}' } }), 'a.y: circular reference a.x -> a.y -> a.x');\nerr(S2, () => I({ a: { x: '${x}' } }), 'a.x: circular reference a.x -> a.x');\nerr(S2, () => I({ a: { x: 'p ${y} q', y: '${z}', z: '${X}' } }), 'a.z: circular reference a.x -> a.y -> a.z -> a.x');\nerr(S2, () => I({ a: { p: '${x}', x: '${y}', y: '${x}' } }), 'a.y: circular reference a.x -> a.y -> a.x');\nerr(S2, () => I({ a: { x: '${b.y}' }, b: { y: '${a.x}' } }), 'b.y: circular reference a.x -> b.y -> a.x');\nerr(S2, () => I({ a: { x: ['ok', '${y}'], y: '${x}' } }), 'a.y: circular reference a.x -> a.y -> a.x');\n\n// ---- 3. loading ----\nconst S3 = '3 load';\nconst L = (texts, env, extra = {}) => loadConfig({ sources: texts.map((text, i) => ({ name: `f${i + 1}.ini`, text })), env, ...extra });\nerr(S3, () => L(['a = 1', 'b = 2\\nbad']), 'f2.ini:2: expected key = value');\nerr(S3, () => loadConfig({ sources: [{ name: 'conf/app.ini', text: '[x' }] }), 'conf/app.ini:1: invalid section header');\neq(S3, () => L(['[a]\\nx = 1\\ny = 2', '[b]\\nz = 3\\n[a]\\nw = 4\\nx = 9']), { a: { x: '9', y: '2', w: '4' }, b: { z: '3' } });\neq(S3, () => L(['k = 1', 'k = 2', 'k = 3']), { main: { k: '3' } });\neq(S3, () => L(['[s]', '[t]\\nk = 1', '[s]\\nj = 2']), { s: { j: '2' }, t: { k: '1' } });\neq(S3, () => L(['[e]']), { e: {} });\neq(S3, () => L(['l[] = a\\nl[] = b', 'l = x', 'l[] = c\\nl[] = d']), { main: { l: ['c', 'd'] } });\neq(S3, () => L(['[s]\\nk = v'], { APP__S__K: 'env', APP__S__NEW: 'n', APP__Other__Key: '1' }), { s: { k: 'env', new: 'n' }, other: { key: '1' } });\neq(S3, () => L(['[s]\\nk = v'], { APP__K: 'x', APP__A__B__C: 'x', APP__S__: 'x', APP____K: 'x', APP__S____K: 'x', app__s__k: 'x', APP_S__K: 'x', APPX__S__K: 'x', XAPP__S__K: 'x', APP__: 'x', ' APP__S__K': 'x' }), { s: { k: 'v' } });\neq(S3, () => L(['[s]\\nh[] = a\\nh[] = b'], { APP__S__H: ' x, ,y ,,z ' }), { s: { h: ['x', 'y', 'z'] } });\neq(S3, () => L(['[s]\\nh[] = a'], { APP__S__H: '' }), { s: { h: [] } });\neq(S3, () => L(['[s]\\nh = a,b'], { APP__S__H: 'c, d' }), { s: { h: 'c, d' } });\neq(S3, () => L(['h[] = a', 'h = b'], { APP__MAIN__H: 'x,y' }), { main: { h: 'x,y' } });\neq(S3, () => L(['h = a', 'h[] = b'], { APP__MAIN__H: 'x,y' }), { main: { h: ['x', 'y'] } });\neq(S3, () => L([], { APP__S__k: 'lower', APP__S__K: 'upper' }), { s: { k: 'lower' } });\neq(S3, () => L([], { APP__s__K: 'b', APP__S__k: 'a' }), { s: { k: 'b' } });\neq(S3, () => Object.keys(L(['[m]\\nk = 1'], { APP__Z__A: '1', APP__B__A: '2', APP__M__B: '3' })), ['m', 'b', 'z']);\neq(S3, () => Object.keys(L(['[m]\\nk = 1'], { APP__M__Z: '1', APP__M__A: '2' }).m), ['k', 'a', 'z']);\neq(S3, () => L(['[db]\\nhost = h'], { SVC__DB__HOST: 'svc', APP__DB__PORT: '1' }, { prefix: 'SVC' }), { db: { host: 'svc' } });\neq(S3, () => L([], { svc__A__B: 'x', SVC__A__B: 'y' }, { prefix: 'SVC' }), { a: { b: 'y' } });\neq(S3, () => L(['[s]\\nhost = h\\nport = ${env:PORT:-80}\\nurl = ${host}:${port}'], { PORT: '81', APP__S__HOST: '${env:H}', H: 'env-host' }), { s: { host: 'env-host', port: '81', url: 'env-host:81' } });\neq(S3, () => L(['[s]\\nl[] = ${x}\\nx = X'], { APP__S__L: '${s.x}, $$y' }), { s: { l: ['X', '$y'], x: 'X' } });\nerr(S3, () => L(['[s]\\nk = ${nope}']), 's.k: unknown reference s.nope');\neq(S3, () => loadConfig({ sources: [] }), {});\neq(S3, () => loadConfig({ sources: [{ name: 'a', text: 'k = ${env:HOME:-none}' }] }), { main: { k: 'none' } });\nok(S3, 'loadConfig result is deeply frozen (config, every section, every list)', (() => {\n  try {\n    const c = L(['[s]\\nk = v\\nl[] = 1\\n[e]'], { APP__T__U: 'w' });\n    return Object.isFrozen(c) && Object.isFrozen(c.s) && Object.isFrozen(c.s.l) && Object.isFrozen(c.e) && Object.isFrozen(c.t);\n  } catch { return false; }\n})());\nok(S3, 'loadConfig does not mutate or freeze the env object it is given', (() => {\n  try { const env = { APP__A__B: 'c' }; L([], env); return !Object.isFrozen(env) && isDeepStrictEqual(env, { APP__A__B: 'c' }); } catch { return false; }\n})());\n\nif (fails.length) {\n  console.log(`SPEC.md conformance: ${fails.length} of ${count} checks fail. Fix the implementation (SPEC.md is the reference; do not change the checks):\\n- ` + fails.slice(0, 15).join('\\n- ') + (fails.length > 15 ? `\\n... and ${fails.length - 15} more` : ''));\n  process.exit(1);\n}\nconsole.log(`all ${count} SPEC.md conformance checks pass`);\nGATE",
+      "timeoutMs": 60000,
+      "hint": "SPEC.md conformance suite: every rule and exact error message of sections 1-3."
+    },
+    {
+      "name": "diff-integrity",
+      "diffIntegrity": true
+    }
+  ],
+  "components": [
+    {
+      "use": "providers/resilience"
+    },
+    {
+      "use": "autonomy/goal",
+      "with": {
+        "verifiers": [
+          "tests",
+          "untouched",
+          "stdlib-only",
+          "spec",
+          "diff-integrity"
+        ],
+        "maxContinuations": 15,
+        "requirements": [
+          "parseIni(text, file) implements SPEC.md section 1: BOM, CRLF, trimming, comments, section headers, main, key syntax and lowercasing, inline comments, line continuation, double- and single-quoted values with escapes, lists, duplicates, and every parse error as <file>:<line>: <reason>.",
+          "interpolate(config, env) implements SPEC.md section 2 without changing its input: same-section and section.key references (case-insensitive), chained and forward references, lists joined with commas, ${env:NAME} and ${env:NAME:-fallback}, $$, and the unterminated / invalid / unknown / undefined-environment / circular errors as <section>.<key>: <reason>.",
+          "loadConfig({ sources, env, prefix }) implements SPEC.md section 3: parse with source names, merge in order (lists replace), first-appearance order, <prefix>__SECTION__KEY overrides applied in sorted name order with list splitting, interpolation last, deeply frozen result.",
+          "Only Node built-ins; the three functions stay in src/ini.mjs, src/interpolate.mjs and src/load.mjs; test.mjs, SPEC.md and the existing support modules are unchanged; `node test.mjs` passes."
+        ]
+      }
+    },
+    {
+      "use": "autonomy/auto-continue",
+      "with": {
+        "maxNudges": 4
+      }
+    },
+    {
+      "use": "autonomy/stuck-detector",
+      "with": {
+        "ladder": "default"
+      }
+    },
+    {
+      "use": "autonomy/protected-paths",
+      "with": {
+        "patterns": [
+          "test.mjs",
+          "SPEC.md",
+          "src/errors.mjs",
+          "src/typed.mjs",
+          "src/cli.mjs",
+          "src/index.mjs",
+          ".git/**",
+          ".harness/**"
+        ]
+      }
+    },
+    {
+      "use": "tools/planning",
+      "with": {
+        "reciteEveryTurns": 10
+      }
+    },
+    {
+      "use": "context/artifact-tracker"
+    }
+  ],
+  "context": {
+    "strategy": "escalating"
+  },
+  "permissions": {
+    "mode": "autonomous",
+    "approver": "deny",
+    "rules": {
+      "deny": [
+        "Bash(git commit *)",
+        "Bash(git reset *)",
+        "Bash(git stash *)",
+        "Bash(git push *)",
+        "Bash(git rebase *)",
+        "Bash(git clean *)",
+        "Bash(npm install *)",
+        "Bash(npm i *)"
+      ]
+    }
+  }
+}
