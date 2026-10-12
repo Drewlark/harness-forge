@@ -8,7 +8,7 @@ harness-forge is a TypeScript toolkit for building the control loop around an LL
 
 It was built to answer a practical question: **what does an agent need around it to run a real task unattended, and how do you check that each piece is worth its cost?**
 
-**Measured result:** in a [preregistered experiment](#measuring-the-central-claim) with two small models (288 runs), agents without the harness reported "done" on every impossible task they were given; with the harness verifying completion, they never did, and reported those tasks as impossible instead. Telling the models the same rules in the prompt fixed fewer than half of those reports. The limits of this result are stated with it.
+**Measured result:** in a [preregistered experiment](#measuring-the-central-claim) with two small models (288 runs), agents without the harness reported "done" on every impossible task they were given; with the harness verifying completion, they never did, and reported those tasks as impossible instead. Telling the models the same rules in the prompt instead fixed 14 of those 24 reports. The limits of this result are stated with it.
 
 ## Why the harness matters
 
@@ -258,7 +258,7 @@ Comparing prompted with harness separates the effect of the structure from the e
 | Mean cost per run | $0.0027 | $0.0028 | $0.0041 |
 
 - **The primary hypothesis held.** The harness cut false "done" reports from 25% to 0% (−25 points, 95% CI −41 to −13, sign test p = 0.008), and it also beat the prompted setup (−10 points, p = 0.03).
-- **The advice alone helped, but by less than half.** Prompting reduced false "done" reports from 24 to 10. The harness removed the rest, because a model cannot end a run as "done" while the tests fail; it has to fix the code or report the task as impossible.
+- **The advice alone helped, but not completely.** Prompting reduced false "done" reports from 24 to 10. The harness removed the rest, because a model cannot end a run as "done" while the tests fail; it has to fix the code or report the task as impossible.
 - **The failure was in the status, not the reasoning.** In about two thirds of the bare setup's false reports, the model's final message explained the contradiction correctly ("the test expects 4, but the specified median is 3.5") and still ended with `STATUS: DONE`. A pipeline acting on the status would have shipped it.
 
 **What this does not show.**
