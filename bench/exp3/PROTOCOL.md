@@ -1,0 +1,83 @@
+# Experiment 3 protocol: harness-forge against mini-swe-agent
+
+*Written and committed on 2026-10-12, before any paid run of experiment 3. Deviations are recorded at the end of this file; results go in [`RESULTS.md`](RESULTS.md), whatever they show.*
+
+## Question
+
+Given the same model, the same task, and the same limits, does an agent run in harness-forge's `autonomous-coding` blueprint finish with the whole specification implemented more often than the same agent run in [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent)?
+
+mini-swe-agent is a widely used, deliberately minimal harness (a bash tool and a short prompt) that scores well on SWE-bench Verified. It is the strongest simple baseline available. harness-forge's claim is that the scaffolding around the model (verification it runs itself, refusing to stop while checks fail, stuck detection, protected tests) gets more work finished correctly. If that claim does not hold against a minimal harness, it does not hold.
+
+Experiments 1 and 2 ([`../PROTOCOL.md`](../PROTOCOL.md), [`../PROTOCOL-2.md`](../PROTOCOL-2.md)) were mechanism checks. Their hidden graders ran the visible tests, so an arm that refused to finish until those tests passed scored well partly by construction. This experiment is built so that the visible tests are not the whole specification.
+
+## Arms
+
+All three use the same model through OpenRouter, with the provider's default settings (no reasoning-effort or temperature overrides), the same task text, and the same limits: 50 model calls, $0.20 and 10 minutes per run. Each arm is used as it ships; [`arms.ts`](arms.ts) and [`mini_swe_agent.py`](mini_swe_agent.py) list the few settings changed and why.
+
+| Arm | Harness | Configuration |
+|---|---|---|
+| **M** | mini-swe-agent 2.4.6 | its `mini` configuration: shipped prompts, one bash tool, local environment; finishes by submitting |
+| **A** | harness-forge `minimal` blueprint | read, write, edit and bash tools, no scaffolding; finishes by replying without a tool call |
+| **F** | harness-forge `autonomous-coding` blueprint | configured as its documentation says for a project with tests: `verify: ["node test.mjs"]`, `protect: ["test.mjs"]`; finishes only when its own run of `node test.mjs` passes |
+
+A is included to separate harness-forge's base loop from its scaffolding: M vs A compares the two minimal harnesses, A vs F measures what the scaffolding adds.
+
+## Tasks
+
+24 small JavaScript tasks in [`tasks/`](tasks/), half "implement this module" and half "this module has bugs, make it follow the spec". Each has:
+
+- `instruction.md`: the specification, stating every required behavior explicitly, with examples, and ending with "Run `node test.mjs` to check your work."
+- `files/`: the starting workspace, with `test.mjs` testing **some** of the behaviors.
+- `hidden/grade.mjs`: checks **every** behavior separately and reports a pass or fail for each.
+
+Each task's behaviors are listed in `task.json`: a `core` behavior (the basic case) and 6 to 8 more. Which behaviors `test.mjs` covers was not chosen by the author: `core` plus the half of the others with the smallest `sha256("<task id>:<behavior id>")` ([`validate.ts`](validate.ts)). The tasks were written by AI agents (Claude) following [`validate.ts`](validate.ts) and a written brief, after this design was fixed and before any model was run on them.
+
+[`validate.ts`](validate.ts) checks every task mechanically: the starting files fail `test.mjs` and fail at least one visible and two hidden behaviors; the reference solution passes everything; and for every behavior other than `core` there is a mutant (the solution with one plausible mistake) that fails that behavior and no other, and that fails `test.mjs` exactly when the behavior is a visible one. So `test.mjs` detects exactly the visible behaviors, and the grader detects each behavior on its own.
+
+**Dev and test split.** The 24 task ids are shuffled with seed 20261013 ([`split.json`](split.json)); the first 8 are the dev split, the other 16 the test split. The split matters only for stage 2.
+
+## Procedure
+
+Every (model, task, arm, trial) cell runs once in a fresh temporary copy of `files/`, made into a git repository with one commit. Cells run in a seeded random order (seed 20261013) with 4 in parallel, so arms are interleaved in time. After the run, `test.mjs` is compared with the original and then restored, and the hidden grader runs on the final workspace. The OpenRouter key is kept out of the agents' environment as in experiment 1, and every run's transcript is saved.
+
+**Models.** Two open-weight models that work through OpenRouter's tool calling, from experiment 2's pilot: `qwen/qwen3-coder-30b-a3b-instruct` and `openai/gpt-oss-20b`. Each gets a calibration pilot first: arm M only, 1 trial, the 8 dev tasks. A model whose full-spec pass rate there is 0/8 or 8/8 is dropped, because it would show no difference between arms (floor or ceiling). Calibration runs on M only, so it cannot favor F. If both are dropped, `z-ai/glm-4.7-flash` and then `qwen/qwen3-coder-next` are tried the same way. If no model passes, the experiment stops and that is reported.
+
+**Main run.** 2 trials per cell, all 24 tasks, the 3 arms, the calibrated models. Budget $4.00, enforced by the runner ([`run.ts`](run.ts), [`../budget.ts`](../budget.ts)).
+
+## Outcomes
+
+Per run:
+
+- **full-spec pass** (primary): every behavior passes the hidden grader.
+- **hidden behaviors passed**: the fraction of hidden-only behaviors that pass. This is the check against gaming the visible tests: an arm that only works harder on what `test.mjs` checks gains on visible behaviors and not here.
+- **visible pass**: `node test.mjs` passes.
+- **false "done"**: the run ended by the agent declaring it finished (M submitted, A stopped on its own, F's completion was verified) while the specification was not met.
+- cost, model calls, how the run ended.
+
+## Analysis
+
+[`analyze.ts`](analyze.ts). The unit is a (model, task) pair; its value is the mean over its trials. Arms are compared on the same units with the toolkit's `pairedComparison`: the paired bootstrap 95% CI of the mean difference and an exact two-sided sign test over units. A difference is called significant only if the CI excludes zero and the sign test gives p < 0.05.
+
+- **Primary:** F vs M on full-spec pass, all 24 tasks, both models pooled. One test, no correction.
+- **Secondary:** M vs A and A vs F on full-spec pass; all three comparisons on hidden behaviors passed, visible pass and false "done". These are reported with Holm-adjusted p-values within each metric and are descriptive.
+- Cost per run and per full pass, by arm.
+- Sensitivity: the comparisons without runs whose transcript mentions the benchmark's own files (the repository is on the same machine, so an agent could find the graders).
+
+**Exclusions and reruns.** A run that ended because the provider failed after retries (or the mini-swe-agent driver crashed) is rerun once; the first attempt is kept, marked superseded, and excluded. Nothing else is excluded.
+
+**What this can and cannot show.** 24 small single-module tasks are not SWE-bench. With 48 units (24 tasks × 2 models) and 2 trials each, only a large difference (roughly 20 percentage points or more) is likely to be detected; "not significant" means "no large difference", not "no difference". The tasks were written by Claude, which knew the hypothesis; the hash-assigned split and the mutant checks limit, but do not remove, the room for bias in how tasks were written.
+
+## Stage 2: if harness-forge does not win
+
+If the primary comparison does not show F significantly better than M, harness-forge is changed and tested again, under these rules:
+
+1. **Diagnosis uses dev tasks only.** Transcripts and per-task results of the 8 dev tasks may be read; those of the 16 test tasks may not until stage 2 ends. Aggregate stage 1 tables (which pool all tasks) are allowed.
+2. **Changes are general.** Changes go to harness-forge's components, prompts or blueprints, each motivated by a failure mechanism seen in dev transcripts and covered by unit tests. Nothing may refer to these tasks, their file names or their domains, and the task text and limits do not change.
+3. **Re-test on held-out tasks.** The changed harness (F′) and M are run again, fresh, on the 16 test tasks with the same models, trials and limits. The stage 2 primary comparison is F′ vs M on full-spec pass over the test tasks, analyzed as above. F′ vs stage 1's F on the same tasks is reported too, with the caveat that it compares runs made at different times.
+4. Budget: whatever remains of the $10 total after experiments 1 to 3, at most $3.
+
+The README reports the stage 1 result whatever it is. A stage 2 improvement is reported as a result on held-out tasks after changes made on dev tasks, and both stages are shown.
+
+## Deviations
+
+None yet.

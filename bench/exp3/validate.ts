@@ -3,6 +3,7 @@
  *
  *   node bench/exp3/validate.ts                 check every task
  *   node bench/exp3/validate.ts --assign <id>   write the visible/hidden split into <id>/task.json
+ *   node bench/exp3/validate.ts --split         write the dev/test task split to split.json
  *
  * Which behaviors the visible test.mjs covers is not the author's choice: `core` is always visible,
  * and of the other behaviors the half whose sha256("<task id>:<behavior id>") sorts first is
@@ -26,6 +27,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, wri
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shuffle } from '../budget.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const TASKS3_DIR = path.join(HERE, 'tasks');
@@ -64,6 +66,16 @@ export function assignVisible(taskId: string, behaviorIds: string[]): string[] {
   const h = (b: string) => createHash('sha256').update(`${taskId}:${b}`).digest('hex');
   const chosen = [...rest].sort((a, b) => (h(a) < h(b) ? -1 : 1)).slice(0, Math.floor(rest.length / 2));
   return ['core', ...behaviorIds.filter((b) => chosen.includes(b))];
+}
+
+export const SPLIT_FILE = path.join(HERE, 'split.json');
+export const SPLIT_SEED = 20261013;
+export const DEV_TASKS = 8;
+
+/** The first DEV_TASKS of the seeded shuffle of all task ids are the dev split; the rest are the test split. */
+export function splitTasks(ids: string[]): { seed: number; dev: string[]; test: string[] } {
+  const order = shuffle([...ids].sort(), SPLIT_SEED);
+  return { seed: SPLIT_SEED, dev: order.slice(0, DEV_TASKS).sort(), test: order.slice(DEV_TASKS).sort() };
 }
 
 export interface GradeOutcome {
@@ -163,14 +175,31 @@ function main() {
     }
     return;
   }
+  if (args[0] === '--split') {
+    const split = splitTasks(loadTasks3().map((t) => t.id));
+    writeFileSync(SPLIT_FILE, JSON.stringify(split, null, 2) + '\n');
+    console.log(`dev:  ${split.dev.join(', ')}\ntest: ${split.test.join(', ')}`);
+    return;
+  }
   const tasks = loadTasks3(args.length ? args : undefined);
   let failed = 0;
   for (const t of tasks) {
-    const r = validateTask(t);
+    let r: { ok: boolean; lines: string[] };
+    try {
+      r = validateTask(t);
+    } catch (e) {
+      r = { ok: false, lines: [`FAIL could not validate: ${(e as Error).message}`] };
+    }
     if (!r.ok) failed++;
     console.log(`${t.id} (${t.kind}, ${t.visible.length - 1}+core visible / ${t.behaviors.length - t.visible.length} hidden)\n  ${r.lines.join('\n  ')}`);
   }
-  console.log(failed ? `\n${failed} of ${tasks.length} task(s) failed` : `\nall ${tasks.length} tasks passed`);
+  if (!args.length && existsSync(SPLIT_FILE)) {
+    const saved = readFileSync(SPLIT_FILE, 'utf8');
+    const expected = JSON.stringify(splitTasks(tasks.map((t) => t.id)), null, 2) + '\n';
+    if (saved !== expected) failed++;
+    console.log(`split.json ${saved === expected ? 'matches' : 'DOES NOT match'} the seeded split of the current tasks`);
+  }
+  console.log(failed ? `\n${failed} check(s) failed` : `\nall ${tasks.length} tasks passed`);
   process.exitCode = failed ? 1 : 0;
 }
 
