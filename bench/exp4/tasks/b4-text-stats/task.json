@@ -1,0 +1,5 @@
+{
+  "id": "b4-text-stats",
+  "family": "backlog",
+  "summary": "Eight small changes (Unicode words, tie order, stop words, decimals in sentences, rounding, wpm validation, more summary fields, paragraphs) to a text statistics library, each to be ticked in PLAN.md."
+}

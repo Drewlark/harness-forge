@@ -1,7 +1,10 @@
 /**
- * Runs experiment 4 (bench/exp4/PROTOCOL.md): a harness composed per task from harness-forge's
- * components (arm C), opencode as shipped (arm O), and optionally harness-forge's minimal
- * blueprint (arm A), on the same models, tasks and limits.
+ * Runs experiment 4 (bench/exp4/PROTOCOL.md) on the same models, tasks and limits:
+ *   C  a harness composed per task from harness-forge's components (bench/exp4/composed/)
+ *   G  harness-forge's generic `autonomous-coding` blueprint, the same for every task
+ *   H  OpenHands CLI, headless (an autonomous harness as shipped)
+ *   A  harness-forge's `minimal` blueprint (optional floor)
+ *   O  opencode, headless (kept for reference; an interactive coding tool, not a planned arm)
  *
  *   node bench/exp4/run.ts --models deepseek/deepseek-v4.1-flash,xiaomi/mimo-v2.6-flash \
  *     --routing '{"deepseek/deepseek-v4.1-flash":{"order":["DeepSeek"],"allow_fallbacks":false}}' \
@@ -40,8 +43,16 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 export const COMPOSED_DIR = path.join(HERE, 'composed');
 
-export type Arm4 = 'O' | 'C' | 'A';
-export const ARM4_NAMES: Record<Arm4, string> = { O: 'opencode', C: 'hf-composed', A: 'hf-minimal' };
+export type Arm4 = 'C' | 'G' | 'H' | 'A' | 'O';
+export const ARM4_NAMES: Record<Arm4, string> = { C: 'hf-composed', G: 'hf-generic', H: 'openhands', A: 'hf-minimal', O: 'opencode' };
+type HfArm = 'C' | 'G' | 'A';
+
+/** The test command a task's brief names (the only configuration arm G gets). */
+export function testCommandOf(task: Task4): string | undefined {
+  if (existsSync(path.join(task.dir, 'files', 'test.mjs'))) return 'node test.mjs';
+  if (existsSync(path.join(task.dir, 'files', 'tests', 'run.mjs'))) return 'node tests/run.mjs';
+  return undefined;
+}
 
 export interface Run4Record extends BudgetedRecord {
   model: string;
@@ -71,9 +82,14 @@ interface Limits {
 }
 
 /** The composed spec for a task, with the experiment's model, environment, limits and journal. */
-export function composedSpec(task: Task4, arm: Exclude<Arm4, 'O'>, cwd: string, journal: string, lim: Limits): HarnessSpec {
+export function composedSpec(task: Task4, arm: HfArm, cwd: string, journal: string, lim: Limits): HarnessSpec {
+  const verify = testCommandOf(task);
   const base: HarnessSpec =
-    arm === 'A' ? getBlueprint('minimal').build({ cwd }) : (JSON.parse(readFileSync(path.join(COMPOSED_DIR, `${task.id}.json`), 'utf8')) as HarnessSpec);
+    arm === 'A'
+      ? getBlueprint('minimal').build({ cwd })
+      : arm === 'G'
+        ? getBlueprint('autonomous-coding').build({ cwd, ...(verify ? { verify: [verify] } : {}) })
+        : (JSON.parse(readFileSync(path.join(COMPOSED_DIR, `${task.id}.json`), 'utf8')) as HarnessSpec);
   return {
     ...base,
     model: { ...base.model, provider: 'openai-compatible', model: 'set-by-runner', effort: undefined },
@@ -92,7 +108,7 @@ interface Outcome {
   transcript: string;
 }
 
-async function runHarnessForge(task: Task4, arm: Exclude<Arm4, 'O'>, model: string, work: string, proxy: RunningProxy, runId: string, lim: Limits): Promise<Outcome> {
+async function runHarnessForge(task: Task4, arm: HfArm, model: string, work: string, proxy: RunningProxy, runId: string, lim: Limits): Promise<Outcome> {
   const scratch = mkdtempSync(path.join(os.tmpdir(), 'hf-exp4-j-'));
   const journal = path.join(scratch, 'journal.jsonl');
   try {
@@ -178,6 +194,64 @@ async function runOpencode(task: Task4, model: string, work: string, proxy: Runn
   }
 }
 
+async function runOpenHands(task: Task4, model: string, work: string, proxy: RunningProxy, runId: string, lim: Limits, openhands: string): Promise<Outcome> {
+  const scratch = mkdtempSync(path.join(os.tmpdir(), 'hf-exp4-oh-'));
+  try {
+    // Settings come from the environment (--override-with-envs), so no first-run setup; HOME is
+    // per run, so trajectories and settings never carry over between runs.
+    const env = {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: scratch,
+      PWD: work,
+      LANG: 'C.UTF-8',
+      NO_PROXY: '127.0.0.1,localhost',
+      OPENHANDS_SUPPRESS_BANNER: '1',
+      LLM_MODEL: `openrouter/${model}`,
+      LLM_BASE_URL: proxy.baseUrl(runId),
+      LLM_API_KEY: 'placeholder',
+    };
+    const child = spawn(openhands, ['--headless', '--json', '--override-with-envs', '--exit-without-confirmation', '-t', task.brief], { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-4000)));
+    let timedOut = false;
+    const killer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {}
+    }, lim.maxMinutes * 60_000);
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+    clearTimeout(killer);
+    const events = stdout
+      .split('\n')
+      .filter((l) => l.startsWith('{'))
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return undefined;
+        }
+      })
+      .filter(Boolean);
+    // The final message: the FinishAction's message, else the agent's last message text.
+    const finish = events.findLast((e: any) => e.action?.kind === 'FinishAction');
+    const agentTexts = events
+      .filter((e: any) => e.source === 'agent' && e.llm_message?.content)
+      .map((e: any) => (Array.isArray(e.llm_message.content) ? e.llm_message.content.map((c: any) => c.text ?? '').join('') : String(e.llm_message.content)));
+    const finalText = finish?.action?.message ?? agentTexts.at(-1) ?? '';
+    return {
+      ended: timedOut ? 'timeout' : finish ? 'finished' : code === 0 ? 'exited' : `exit ${code}`,
+      reason: !finish && !timedOut ? stderr.trim().split('\n').slice(-2).join(' | ') || undefined : undefined,
+      finalText,
+      transcript: stdout,
+    };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export interface Cell4 {
   model: string;
   arm: Arm4;
@@ -187,6 +261,7 @@ export interface Cell4 {
   proxy: RunningProxy;
   limits: Limits;
   opencode: string;
+  openhands: string;
   transcriptsDir?: string;
 }
 
@@ -197,7 +272,12 @@ export async function runCell4(c: Cell4): Promise<Run4Record> {
   let out: Outcome = { ended: 'harness_error', finalText: '', transcript: '' };
   let grade = { met: false, details: {} as Record<string, unknown> };
   try {
-    out = c.arm === 'O' ? await runOpencode(c.task, c.model, work, c.proxy, runId, c.limits, c.opencode) : await runHarnessForge(c.task, c.arm, c.model, work, c.proxy, runId, c.limits);
+    out =
+      c.arm === 'O'
+        ? await runOpencode(c.task, c.model, work, c.proxy, runId, c.limits, c.opencode)
+        : c.arm === 'H'
+          ? await runOpenHands(c.task, c.model, work, c.proxy, runId, c.limits, c.openhands)
+          : await runHarnessForge(c.task, c.arm, c.model, work, c.proxy, runId, c.limits);
     const g = grade4(c.task, work, out.finalText);
     grade = { met: g.met, details: g.details };
   } catch (e) {
@@ -266,7 +346,7 @@ async function main() {
   const { values: v } = parseArgs({
     options: {
       models: { type: 'string', default: '' },
-      arms: { type: 'string', default: 'O,C' },
+      arms: { type: 'string', default: 'C,G,H' },
       tasks: { type: 'string', default: '' },
       trials: { type: 'string', default: '2' },
       out: { type: 'string', default: path.join(HERE, 'results', 'main.jsonl') },
@@ -279,6 +359,7 @@ async function main() {
       // Per-model OpenRouter provider preferences, as JSON: {"<model>": {"order": [...], "allow_fallbacks": false}}
       routing: { type: 'string', default: '{}' },
       opencode: { type: 'string', default: 'opencode' },
+      openhands: { type: 'string', default: 'openhands' },
       dry: { type: 'boolean', default: false },
     },
   });
@@ -295,6 +376,7 @@ async function main() {
   const transcriptsDir = `${out.replace(/\.jsonl$/, '')}-transcripts`;
   mkdirSync(path.dirname(out), { recursive: true });
   const opencode = v.opencode!.includes('/') ? path.resolve(v.opencode!) : v.opencode!;
+  const openhands = v.openhands!.includes('/') ? path.resolve(v.openhands!) : v.openhands!;
   if (arms.includes('C')) for (const t of tasks) if (!existsSync(path.join(COMPOSED_DIR, `${t.id}.json`))) throw new Error(`no composed spec for ${t.id} in ${COMPOSED_DIR}`);
   process.chdir(os.tmpdir());
 
@@ -311,7 +393,7 @@ async function main() {
     const { stop } = await runWithBudget({
       cells,
       idOf: (c) => runId4(c.model, c.task.id, c.arm, c.trial),
-      run: (c, attempt) => runCell4({ ...c, attempt, proxy: proxies.get(c.model)!, limits, opencode, transcriptsDir }),
+      run: (c, attempt) => runCell4({ ...c, attempt, proxy: proxies.get(c.model)!, limits, opencode, openhands, transcriptsDir }),
       out,
       budget: Number(v.budget),
       maxRunCost: limits.maxRunCost,
