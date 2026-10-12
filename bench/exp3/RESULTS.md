@@ -209,3 +209,33 @@ Each unit is one (model, task) pair. "Better/worse/tie" counts units where the s
 | 23-fix-order-workflow | 0/3 | 0/2 | 0/2 |
 | 24-merge-records | 0/3 | 1/3 | 1/2 |
 
+
+## Billing records: caching and upstream hosts
+
+*Added after both stages, from OpenRouter's per-request records (`node bench/exp3/billing.ts fetch|report <results.jsonl>`; raw records in `results/*.billing.jsonl`). The billed totals match the recorded costs.*
+
+The run records' token columns are not comparable across arms: the harness-forge arms record input tokens without the cached part, the mini-swe-agent driver records them with it. Costs are comparable (they are what OpenRouter billed). The tables below come from OpenRouter's records and are comparable.
+
+### Stage 1
+
+| Model | Arm | Requests | Prompt tokens | Cached | Cache hit rate | Runs served by >1 upstream | Upstreams | Billed |
+|---|---|---|---|---|---|---|---|---|
+| openai/gpt-oss-20b | A | 341 | 1,623,391 | 1,130,576 | 69.6% | 11/48 | Parasail 179, Darkbloom 155, Groq 7 | $0.0492 |
+| openai/gpt-oss-20b | F | 500 | 5,059,236 | 3,528,112 | 69.7% | 8/48 | Parasail 351, Darkbloom 115, Groq 33, AkashML 1 | $0.1578 |
+| openai/gpt-oss-20b | M | 887 | 4,455,325 | 2,950,096 | 66.2% | 37/48 | Parasail 452, Darkbloom 426, DekaLLM 6, CoreWeave 2, AkashML 1 | $0.1436 |
+| qwen/qwen3-coder-30b-a3b-instruct | A | 898 | 8,105,603 | 6,423,168 | 79.2% | 0/48 | SiliconFlow 898 | $0.6878 |
+| qwen/qwen3-coder-30b-a3b-instruct | F | 968 | 9,986,760 | 7,778,240 | 77.9% | 0/48 | SiliconFlow 968 | $0.8153 |
+| qwen/qwen3-coder-30b-a3b-instruct | M | 983 | 7,063,958 | 5,604,192 | 79.3% | 0/48 | SiliconFlow 983 | $0.5866 |
+
+### Stage 2
+
+| Model | Arm | Requests | Prompt tokens | Cached | Cache hit rate | Runs served by >1 upstream | Upstreams | Billed |
+|---|---|---|---|---|---|---|---|---|
+| openai/gpt-oss-20b | E | 636 | 7,064,882 | 4,984,014 | 70.5% | 10/23 | Parasail 512, Groq 110, DekaLLM 8, CoreWeave 4, AkashML 2 | $0.2631 |
+| openai/gpt-oss-20b | F | 781 | 9,494,315 | 7,221,430 | 76.1% | 7/21 | Parasail 658, Groq 106, DekaLLM 14, CoreWeave 2, AkashML 1 | $0.3028 |
+| openai/gpt-oss-20b | M | 280 | 1,293,594 | 862,041 | 66.6% | 12/21 | Parasail 212, DekaLLM 36, AkashML 26, CoreWeave 4, Groq 2 | $0.0607 |
+| qwen/qwen3-coder-30b-a3b-instruct | E | 527 | 5,307,596 | 2,512,000 | 47.3% | 0/22 | SiliconFlow 527 | $0.4279 |
+| qwen/qwen3-coder-30b-a3b-instruct | F | 547 | 6,115,601 | 2,833,056 | 46.3% | 0/22 | SiliconFlow 547 | $0.4953 |
+| qwen/qwen3-coder-30b-a3b-instruct | M | 527 | 4,524,318 | 2,187,456 | 48.3% | 0/21 | SiliconFlow 527 | $0.3700 |
+
+In stage 1, gpt-oss-20b requests were spread over several upstream hosts within most mini-swe-agent runs and some harness-forge runs, which loses the prompt cache; stage 2 excluded one host but did not pin a single host. qwen3-coder was always served by one host; its cache hit rate was similar in every arm (about 79% in stage 1, 47% in stage 2), and OpenRouter lists no cached-input discount for it. A later experiment should pin one host per model with fallbacks off.
