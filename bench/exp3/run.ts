@@ -158,6 +158,8 @@ async function runHarnessForge(o: Cell3, work: string, prompt: string): Promise<
   };
 }
 
+const NETWORK_ENV = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'];
+
 /** mini-swe-agent exit statuses that are the agent's own doing; anything else is an infrastructure failure. */
 const MSA_AGENT_ENDINGS = new Set(['Submitted', 'LimitsExceeded', 'TimeExceeded', 'RepeatedFormatError']);
 
@@ -178,8 +180,10 @@ async function runMiniSweAgent(o: Cell3, work: string, prompt: string): Promise<
   writeFileSync(path.join(scratch, 'config.json'), JSON.stringify(cfg));
   mkdirSync(path.join(scratch, 'config-dir'));
   // A minimal environment: no key, no inherited secrets, and an empty mini-swe-agent config dir so
-  // no global .env is loaded.
-  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch, LANG: 'C.UTF-8', MSWEA_SILENT_STARTUP: '1', MSWEA_GLOBAL_CONFIG_DIR: path.join(scratch, 'config-dir') };
+  // no global .env is loaded. Proxy and CA-bundle settings pass through so its HTTPS requests work
+  // on machines that route traffic through a proxy (as the Node arms' requests do).
+  const network = Object.fromEntries(NETWORK_ENV.filter((k) => process.env[k]).map((k) => [k, process.env[k]!]));
+  const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: scratch, LANG: 'C.UTF-8', MSWEA_SILENT_STARTUP: '1', MSWEA_GLOBAL_CONFIG_DIR: path.join(scratch, 'config-dir'), ...network };
   const child = spawn(o.python, ['-I', DRIVER, path.join(scratch, 'config.json')], { cwd: scratch, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   const key = o.dry ? '' : (apiKey() ?? takeApiKey());
   child.stdin.end(key === PLACEHOLDER_KEY ? '' : key);
