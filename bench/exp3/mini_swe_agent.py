@@ -4,7 +4,8 @@
 
 The agent runs as the package ships it: DefaultAgent with the prompts from its own mini.yaml
 (the tool-calling configuration behind the `mini` command), the OpenRouter tool-calling model,
-and LocalEnvironment. Only the limits and the model name come from the config file:
+and LocalEnvironment. Only the limits, the model name and (optionally) OpenRouter request fields such as provider routing
+("model_kwargs") come from the config file:
 
     {"model": "...", "cwd": "...", "task": "...", "step_limit": 50, "cost_limit": 0.25,
      "wall_time_limit_seconds": 600, "command_timeout": 30, "trajectory": "/path/out.json"}
@@ -51,7 +52,7 @@ def main() -> int:
         model = DeterministicModel(outputs=outputs, cost_per_call=0.0, **model_cfg)
     else:
         os.environ["OPENROUTER_API_KEY"] = key
-        model = OpenRouterModel(model_name=cfg["model"], **model_cfg)
+        model = OpenRouterModel(model_name=cfg["model"], model_kwargs=cfg.get("model_kwargs", {}), **model_cfg)
         del os.environ["OPENROUTER_API_KEY"]
     key = ""
 

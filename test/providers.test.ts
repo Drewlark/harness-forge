@@ -194,3 +194,22 @@ test('middleware: retry on 529, no retry on 400, fallback, recorder, cache, rout
   const rr = await router((q) => (q.messages.length === 1 ? { provider: cheap, model: 'small' } : null))(req({ messages: [convo[0]] }), (q) => p.generate(q));
   assert.equal((rr.content[0] as any).text, 'cheap');
 });
+
+test('OpenAI-compatible: a generation reported as failed (finish_reason "error") is a retryable error, not an empty answer', async () => {
+  let calls = 0;
+  const fake = {
+    chat: {
+      completions: {
+        create: async () =>
+          ++calls === 1
+            ? { id: 'e', model: 'm', choices: [{ finish_reason: 'error', error: { message: 'upstream 502' }, message: { content: '', reasoning: 'We need' } }], usage: { prompt_tokens: 900, completion_tokens: 4, cost: 0 } }
+            : { id: 'c', model: 'm', choices: [{ finish_reason: 'stop', message: { content: 'hello' } }], usage: { prompt_tokens: 900, completion_tokens: 2, cost: 0.0001 } },
+      },
+    },
+  };
+  const p = new OpenAICompatibleProvider({ client: fake });
+  await assert.rejects(p.generate(req({ model: 'm' })), (e: any) => e.status === 502 && /failed generation.*upstream 502/.test(e.message) && isRetryable(e));
+  const r = await retry({ baseDelayMs: 1 })(req({ model: 'm' }), (q) => p.generate(q));
+  assert.equal(r.content.find((c) => c.type === 'text')?.text, 'hello');
+});
+

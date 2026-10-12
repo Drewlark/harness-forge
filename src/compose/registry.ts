@@ -97,14 +97,14 @@ const LADDERS: Record<string, RecoveryStep[]> = {
 registerComponent({
   name: 'autonomy/goal',
   category: 'autonomy',
-  summary: 'In-session goal tracking: the agent must call update_goal; completion is verified by the harness; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit.',
+  summary: 'In-session goal tracking: the agent must call update_goal; completion is verified by the harness and audited once before it is accepted; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit.',
   whenToUse: 'Any autonomous run with a checkable objective where you want the agent to keep going without human nudges.',
   avoidWhen: 'Interactive chat or tasks with no definable end state.',
   evidence: 'Codex /goal continuation template; ImpossibleBench (explicit impossible exit cut test tampering 54%→9%); Claude Code /goal.',
   overhead: 'low',
-  options: { objective: 'defaults to the task prompt', verifiers: 'verifier names (default: all spec verifiers)', maxContinuations: 'default 30', allowImpossible: 'default true', blockedRepeats: 'default 3' },
+  options: { objective: 'defaults to the task prompt', verifiers: 'verifier names (default: all spec verifiers)', maxContinuations: 'default 30', allowImpossible: 'default true', blockedRepeats: 'default 3', auditBeforeAccept: 'default true: the first passing completion claim gets a requirement-by-requirement audit' },
   build: (o, ctx) => ({
-    plugins: [goalTracker({ objective: o.objective ?? ctx.task ?? ctx.spec.description ?? 'Complete the task.', requirements: o.requirements, verifiers: ctx.verifiers(o.verifiers), maxContinuations: o.maxContinuations, allowImpossible: o.allowImpossible, blockedRepeats: o.blockedRepeats })],
+    plugins: [goalTracker({ objective: o.objective ?? ctx.task ?? ctx.spec.description ?? 'Complete the task.', requirements: o.requirements, verifiers: ctx.verifiers(o.verifiers), maxContinuations: o.maxContinuations, allowImpossible: o.allowImpossible, blockedRepeats: o.blockedRepeats, auditBeforeAccept: o.auditBeforeAccept })],
   }),
 });
 

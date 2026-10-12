@@ -3,7 +3,7 @@
 What has been verified, and how. Automated tests use scripted models and never touch the network. The live runs used the real Anthropic API with `claude-opus-5` (the default model at the time; the default is now `claude-opus-5-5`, which has not had a live run), mostly at low effort to keep costs small.
 
 ## Automated test suite
-`npm test` runs 332 tests. Platform-specific sandbox tests skip when their tool is absent (on a Linux host without bwrap or Docker, 4 are skipped: bwrap, docker and two macOS Seatbelt tests). They cover:
+`npm test` runs 334 tests. Platform-specific sandbox tests skip when their tool is absent (on a Linux host without bwrap or Docker, 4 are skipped: bwrap, docker and two macOS Seatbelt tests). They cover:
 - **Core loop:** tool rounds, parallel-safe batching, hook tiers and composition, deny/ask/defer, steering, structured output, transcript validation and repair, empty-response guards, input size guards.
 - **Providers:** Anthropic request/response mapping (cache layout, thinking/opaque replay, native system messages, effort, Haiku thinking), OpenAI-compatible mapping, middleware (retry, fallback, recorder, cache, router).
 - **Context:** masking with offload, summarization seeds (task verbatim, artifacts, read-state reset), handoff resets, the escalating ladder, sliding window, native options.

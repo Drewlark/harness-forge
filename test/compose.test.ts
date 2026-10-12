@@ -28,6 +28,8 @@ test('autonomous-coding harness runs to verified completion via goal tool', asyn
   const provider = new ScriptedProvider([
     { toolCalls: [{ name: 'write', input: { path: 'src/f.ts', content: 'export const f = () => 1;\n' } }] },
     { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'implemented f', evidence: ['npm test'] } }] },
+    // The first passing claim is answered with a completion audit; the second is accepted.
+    { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'audited: f exists and npm test passes', evidence: ['npm test'] } }] },
     { text: 'Implemented f; tests pass.' },
   ]);
   const h = await buildHarness({ ...spec, telemetry: {} }, { provider, env, task: 'implement f' });

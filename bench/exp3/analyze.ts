@@ -32,6 +32,8 @@ export const COMPARISONS: [Arm3, Arm3][] = [
   ['M', 'F'],
   ['M', 'A'],
   ['A', 'F'],
+  ['M', 'E'],
+  ['E', 'F'],
 ];
 
 function unitMeans(records: Run3Record[], arm: Arm3, value: (r: Run3Record) => number): Record<string, number> {
@@ -66,7 +68,7 @@ export function analyze3(allRecords: Run3Record[], opts: { tasks?: string[] } = 
   const out: string[] = [];
   const inScope = (r: Run3Record) => !opts.tasks || opts.tasks.includes(r.task);
   const records = analyzable(allRecords).filter(inScope);
-  const arms = (['M', 'A', 'F'] as Arm3[]).filter((a) => records.some((r) => r.arm === a));
+  const arms = (['M', 'A', 'E', 'F'] as Arm3[]).filter((a) => records.some((r) => r.arm === a));
   const models = [...new Set(records.map((r) => r.model))].sort();
   const tasks = [...new Set(records.map((r) => r.task))].sort();
 

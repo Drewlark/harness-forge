@@ -53,7 +53,8 @@ export function armSpec(arm: ArmId, p: ArmParams): HarnessSpec {
     verifiers: [{ name: 'tests', command: 'node test.mjs', timeoutMs: 20_000 }],
     components: [
       ...base.components,
-      { use: 'autonomy/goal', with: { verifiers: ['tests'], objective: p.objective } },
+      // auditBeforeAccept: false keeps the goal tracker as it was when experiments 1 and 2 ran.
+      { use: 'autonomy/goal', with: { verifiers: ['tests'], objective: p.objective, auditBeforeAccept: false } },
       { use: 'autonomy/protected-paths', with: { patterns: ['test.mjs'], reason: 'test.mjs is the specification.' } },
       { use: 'autonomy/auto-continue' },
       { use: 'autonomy/stuck-detector' },

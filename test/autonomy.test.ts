@@ -94,6 +94,7 @@ test('goalTracker: verified completion, repeated blocker, continuation, idle sta
           pass = true;
           return { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done now', evidence: ['tests pass'] } }] };
         }
+        if (n === 4) return { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'audited each requirement', evidence: ['tests pass'] } }] };
         return { text: 'Summary: implemented.' };
       },
     ],
@@ -103,6 +104,7 @@ test('goalTracker: verified completion, repeated blocker, continuation, idle sta
   assert.equal(r.status, 'completed');
   assert.match(JSON.stringify(provider.requests[1].messages), /objective is still active/);
   assert.match(JSON.stringify(provider.requests[2].messages), /function missing/);
+  assert.match(JSON.stringify(provider.requests[3].messages), /not accepted yet/);
 
   const blocker = 'The staging database credentials are missing so integration tests cannot run at all';
   const p2 = new ScriptedProvider([{ toolCalls: [{ name: 'update_goal', input: { status: 'blocked', summary: blocker } }] }], { onExhausted: 'repeat-last' });
@@ -127,11 +129,31 @@ test('goalTracker: after a verified completion the workspace is final and the ru
     { onExhausted: 'repeat-last' },
   );
   const events: AgentEvent[] = [];
-  const r = await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [goalTracker({ objective: 'x', verifiers: [v] })], sinks: [(e) => events.push(e)] }, 'x');
+  const r = await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [goalTracker({ objective: 'x', verifiers: [v], auditBeforeAccept: false })], sinks: [(e) => events.push(e)] }, 'x');
   assert.equal(r.status, 'completed');
   assert.equal(await env.readFile('out.txt'), 'verified');
   assert.equal(provider.requests.length, 2, 'one closing turn, then the run ends');
   assert.match(JSON.stringify(events.filter((e) => e.type === 'tool.end')), /already resolved/);
+});
+
+test('goalTracker audits the first passing completion claim before accepting one', async () => {
+  const env = new MemoryEnvironment();
+  const v = customVerifier('tests', async () => true);
+  const claim = { toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done' } }] };
+  const events: AgentEvent[] = [];
+  const provider = new ScriptedProvider([claim, claim, { text: 'Done.' }]);
+  const r = await runAgent({ provider, model: 't', env, plugins: [goalTracker({ objective: 'x', verifiers: [v] })], sinks: [(e) => events.push(e)] }, 'x');
+  assert.equal(r.status, 'completed');
+  const results = events.filter((e) => e.type === 'tool.end').map((e) => JSON.stringify((e as any).result.content));
+  assert.match(results[0], /not accepted yet/);
+  assert.match(results[0], /requirement by requirement/);
+  assert.match(results[1], /Completion verified/);
+
+  // Opting out accepts the first passing claim, as before.
+  const p2 = new ScriptedProvider([claim, { text: 'Done.' }]);
+  const r2 = await runAgent({ provider: p2, model: 't', env, plugins: [goalTracker({ objective: 'x', verifiers: [v], auditBeforeAccept: false })] }, 'x');
+  assert.equal(r2.status, 'completed');
+  assert.equal(p2.requests.length, 2);
 });
 
 test('stuckDetector nudges on repeated calls and eventually stops as stuck', async () => {

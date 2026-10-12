@@ -80,6 +80,36 @@ If the primary comparison does not show F significantly better than M, harness-f
 
 The README reports the stage 1 result whatever it is. A stage 2 improvement is reported as a result on held-out tasks after changes made on dev tasks, and both stages are shown.
 
+## Stage 2 plan
+
+*Written after stage 1 finished and before any stage 2 run.* Stage 1's primary comparison was not significant ([`RESULTS.md`](RESULTS.md)): F 16.7% vs M 14.6% full-spec pass, +2.1 points, 95% CI [−9.4, +13.5]. So stage 2 runs, under the rules above.
+
+**Diagnosis (dev tasks only),** with [`inspect.ts`](inspect.ts) and [`diagnose-empty-replies.ts`](diagnose-empty-replies.ts):
+
+1. *F accepted claims that the visible tests passed without checking the rest of the spec.* In the 8 dev-task F runs where qwen3-coder claimed completion, 7 still failed hidden behaviors. In each, the goal tracker accepted the first claim whose checks passed, so its completion audit (which tells the agent to count a green check as evidence only for the requirements it covers) was never shown: the tracker showed it only when the agent tried to stop without claiming.
+2. *gpt-oss-20b runs ended on empty replies.* 21 of the 32 dev-task gpt-oss runs in A and F ended after two consecutive replies with no text and no tool call. Of those replies, 7 were generations that failed upstream (billed $0) and 38 were paid replies with reasoning only. Rebuilding the 21 requests that preceded the first such reply and sending each 3 more times gave a reasoning-only reply 61 of 63 times, every time from the same OpenRouter upstream (Darkbloom). With that upstream excluded, 20 of 20 replays of 10 of the requests returned a tool call. mini-swe-agent was hit by the same failure: 37 of its 96 stage 1 runs ended in `RepeatedFormatError` (replies without a tool call).
+
+**Changes to harness-forge** (general, with unit tests; nothing refers to the tasks):
+
+- **Completion audit before acceptance** (`autonomy/goal`, option `auditBeforeAccept`, on by default): the first completion claim whose checks pass is answered with the completion audit instead of being accepted; a later claim is verified again and accepted. From finding 1.
+- **Failed generations are retried** (OpenAI-compatible provider): a response with `finish_reason: "error"` is a retryable provider error (status 502), not an empty answer. From finding 2's failed generations.
+
+**Change to the conditions, the same for every arm:** all requests go through OpenRouter with `provider: {"ignore": ["Darkbloom"]}` (runner option `--routing`). Finding 2 is a defect of one upstream host, not of either harness, and it hit both. Because this changes the conditions, M is rerun, and stage 1's F is not directly comparable with stage 2.
+
+**Design.** The 16 test-split tasks, both models, 2 trials, the same limits ($0.20, 50 model calls, 10 minutes), seed 20261013, trial 1 of every cell before trial 2. Arms:
+
+| Arm | |
+|---|---|
+| **M** | mini-swe-agent, as in stage 1 |
+| **F** | `autonomous-coding` blueprint with both changes (F′ above) |
+| **E** | F with the completion audit turned off, to measure the audit alone under identical conditions |
+
+Budget $2.50 (192 runs; stage 1 averaged under $0.01 per run). Output `results/stage2.jsonl`.
+
+**Analysis**, with [`analyze.ts`](analyze.ts) as in stage 1. **Primary:** F vs M on full-spec pass over the 16 test tasks and both models (32 units). **Secondary:** E vs F (the audit's effect) and M vs E on every metric, Holm-adjusted within each metric; stage 1's F vs stage 2's F on the test tasks, descriptive only (different conditions and code).
+
+**What would count against harness-forge:** F not significantly better than M here means harness-forge's autonomous blueprint has not been shown to beat mini-swe-agent, and the README will say so.
+
 ## Deviations
 
 Both were made after the infrastructure pilot and before any calibration or main-run result was seen.

@@ -178,6 +178,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
           if (tc.function?.arguments) slot.args += tc.function.arguments;
         }
         if (chunk.choices?.[0]?.finish_reason) acc.finish = chunk.choices[0].finish_reason;
+        if ((chunk as { error?: unknown }).error) acc.finish = 'error';
       }
       choice = {
         finish_reason: acc.finish,
@@ -192,6 +193,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
       usage = res.usage;
       id = res.id;
       model = res.model ?? model;
+    }
+
+    // OpenRouter (and some OpenAI-compatible gateways) report a generation that failed upstream as
+    // a normal response with finish_reason "error" and whatever partial output there was. That is a
+    // provider failure, not the model's answer: throw a retryable error (status 502) instead.
+    if (choice?.finish_reason === 'error' || choice?.error) {
+      const detail = choice?.error?.message ?? choice?.error?.code ?? '';
+      throw Object.assign(new Error(`provider reported a failed generation (finish_reason=error)${detail ? `: ${detail}` : ''}`), { status: 502 });
     }
 
     const content: ContentPart[] = [];

@@ -8,7 +8,7 @@ _Generated from the registry (`node scripts/gen-docs.ts`). Use a component in a 
 | `autonomy/auto-continue` | autonomy | none | Tells the agent no human is present; blocks stops that ask questions / seek permission / hand work back, and hedged unverified completions. |
 | `autonomy/budget` | autonomy | none | Hard/soft limits on cost, tokens, turns, tool calls, wall clock; warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes. |
 | `autonomy/git-checkpoints` | autonomy | low | Git commits as checkpoints (on stop, after N file changes, per turn, before context resets). |
-| `autonomy/goal` | autonomy | low | In-session goal tracking: the agent must call update_goal; completion is verified by the harness; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit. |
+| `autonomy/goal` | autonomy | low | In-session goal tracking: the agent must call update_goal; completion is verified by the harness and audited once before it is accepted; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit. |
 | `autonomy/loop-judge` | autonomy | low | Periodic cheap-model judge for semantic loops that exact matching misses; advises, then forces a context reset on repeat confirmation. |
 | `autonomy/notify` | autonomy | none | Notifications on completion / needs_human / errors via console, macOS, webhook (Slack-compatible), ntfy, or file. |
 | `autonomy/operator-controls` | autonomy | none | Kill switch file (AGENT_STOP) that blocks all tool calls and stops the run + STEER.md operator steering injected at the next turn. |
@@ -90,7 +90,7 @@ Git commits as checkpoints (on stop, after N file changes, per turn, before cont
 
 ### `autonomy/goal`
 
-In-session goal tracking: the agent must call update_goal; completion is verified by the harness; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit.
+In-session goal tracking: the agent must call update_goal; completion is verified by the harness and audited once before it is accepted; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit.
 
 - **Use when:** Any autonomous run with a checkable objective where you want the agent to keep going without human nudges.
 - **Avoid when:** Interactive chat or tasks with no definable end state.
@@ -102,6 +102,7 @@ In-session goal tracking: the agent must call update_goal; completion is verifie
   - `maxContinuations`: default 30
   - `allowImpossible`: default true
   - `blockedRepeats`: default 3
+  - `auditBeforeAccept`: default true: the first passing completion claim gets a requirement-by-requirement audit
 
 ### `autonomy/loop-judge`
 

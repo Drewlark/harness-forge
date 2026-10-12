@@ -99,7 +99,10 @@ export function dryProvider3(task: Task3, arm: Exclude<Arm3, 'M'>): ScriptedProv
     [
       ...(reads.length ? [{ toolCalls: reads }] : []),
       { toolCalls: writes },
-      ...(arm === 'F' ? [{ toolCalls: [{ id: 'g', name: 'update_goal', input: { status: 'complete', summary: 'Implemented the spec; node test.mjs passes.', evidence: ['node test.mjs'] } }] }] : []),
+      // F's goal tracker answers the first passing claim with a completion audit; claim again.
+      ...(arm === 'F' || arm === 'E'
+        ? [1, 2].map((n) => ({ toolCalls: [{ id: `g${n}`, name: 'update_goal', input: { status: 'complete', summary: 'Implemented the spec; node test.mjs passes.', evidence: ['node test.mjs'] } }] }))
+        : []),
       { text: 'Done.' },
     ],
     { onExhausted: 'repeat-last' },
@@ -130,7 +133,7 @@ async function runHarnessForge(o: Cell3, work: string, prompt: string): Promise<
     if (scripted) spec.components = spec.components.filter((c) => c.use !== 'providers/resilience');
     const provider =
       scripted ??
-      new OpenAICompatibleProvider({ apiKey: apiKey() ?? takeApiKey(), baseURL: 'https://openrouter.ai/api/v1', name: 'openrouter', extraBody: { usage: { include: true } } });
+      new OpenAICompatibleProvider({ apiKey: apiKey() ?? takeApiKey(), baseURL: 'https://openrouter.ai/api/v1', name: 'openrouter', extraBody: { usage: { include: true }, ...(o.routing ? { provider: o.routing } : {}) } });
     const h = await buildHarness(spec, { task: prompt, provider });
     try {
       result = await h.run(prompt);
@@ -175,6 +178,7 @@ async function runMiniSweAgent(o: Cell3, work: string, prompt: string): Promise<
     wall_time_limit_seconds: o.maxMinutes * 60,
     command_timeout: 30,
     trajectory,
+    ...(o.routing ? { model_kwargs: { provider: o.routing } } : {}),
     ...(o.dry ? { dry_commands: [...solutionFiles(o.task).map((f) => `mkdir -p "$(dirname '${f.rel}')" && cp '${path.join(o.task.dir, 'solution', f.rel)}' '${f.rel}'`), 'node test.mjs', 'echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT'] } : {}),
   };
   writeFileSync(path.join(scratch, 'config.json'), JSON.stringify(cfg));
@@ -238,6 +242,8 @@ export interface Cell3 {
   maxRunCost: number;
   maxMinutes: number;
   python: string;
+  /** OpenRouter provider routing for every arm (e.g. {"ignore": ["SomeHost"]}). */
+  routing?: Record<string, unknown>;
   dry?: boolean;
   provider?: ModelProvider;
 }
@@ -314,6 +320,8 @@ async function main() {
       concurrency: { type: 'string', default: '4' },
       seed: { type: 'string', default: '20261013' },
       python: { type: 'string', default: process.env.MSA_PYTHON ?? 'python3' },
+      // OpenRouter provider routing applied to every arm, as JSON, e.g. '{"ignore":["Darkbloom"]}'.
+      routing: { type: 'string', default: '' },
       dry: { type: 'boolean', default: false },
     },
   });
@@ -339,7 +347,7 @@ async function main() {
   const { stop } = await runWithBudget({
     cells,
     idOf: (c) => runId3(c.model, c.task.id, c.arm, c.trial),
-    run: (c, attempt) => runCell3({ ...c, attempt, transcriptsDir, maxTurns: Number(v['max-turns']), maxRunCost, maxMinutes: Number(v['max-minutes']), python, dry: v.dry }),
+    run: (c, attempt) => runCell3({ ...c, attempt, transcriptsDir, maxTurns: Number(v['max-turns']), maxRunCost, maxMinutes: Number(v['max-minutes']), python, routing: v.routing ? JSON.parse(v.routing) : undefined, dry: v.dry }),
     out,
     budget: Number(v.budget),
     maxRunCost,

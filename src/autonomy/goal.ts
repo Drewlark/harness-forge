@@ -2,7 +2,10 @@
  * Goal tracker — in-session continuation with explicit, validated outcomes.
  *
  * The agent owns *claims*; the harness owns *truth*:
- *  - update_goal(complete)   → harness runs verifiers; only a pass ends the run
+ *  - update_goal(complete)   → harness runs verifiers; only a pass ends the run. The first claim
+ *                              that passes is answered with a completion audit instead of being
+ *                              accepted: checks usually cover only part of an objective, and a
+ *                              green check says nothing about the requirements it does not test.
  *  - update_goal(blocked)    → accepted only after the same blocker repeats N times
  *  - update_goal(impossible) → ends the run with a justification (an honest exit
  *                              measurably reduces test tampering, see ImpossibleBench)
@@ -31,6 +34,11 @@ export interface GoalOptions {
   maxContinuations?: number;
   /** Consecutive continuation turns with no tool calls before halting as stuck. Default 3. */
   maxIdleContinuations?: number;
+  /**
+   * Answer the first completion claim that passes verification with a requirement-by-requirement
+   * audit, and accept only a later claim (which is verified again). Default true.
+   */
+  auditBeforeAccept?: boolean;
 }
 
 export type GoalStatus = 'active' | 'complete' | 'blocked' | 'impossible';
@@ -41,6 +49,8 @@ export interface GoalState {
   blockers: string[];
   completionAttempts: number;
   continuations: number;
+  /** The completion audit has been requested (see GoalOptions.auditBeforeAccept). */
+  audited?: boolean;
   /** Turn at which the goal left 'active' (the agent then gets one closing turn to summarize). */
   resolvedTurn?: number;
   resolution?: string;
@@ -106,6 +116,12 @@ export function goalTracker(opts: GoalOptions): HarnessPlugin {
         const failed = results.filter((r) => !r.pass);
         if (failed.length) {
           return fail(formatFailures(failed, results, st.completionAttempts, maxCont, 'The objective is NOT complete. Fix these issues, then call update_goal again.'));
+        }
+        if ((opts.auditBeforeAccept ?? true) && !st.audited) {
+          st.audited = true;
+          return ok(
+            `${results.length ? 'The checks pass' : 'No checks are configured'}, but completion is not accepted yet: checks usually cover only part of the objective. ${COMPLETION_AUDIT.text}\n\nGo through the objective requirement by requirement. For each one the checks do not cover, demonstrate it yourself (run it). Fix whatever is missing, then call update_goal with status "complete" again.`,
+          );
         }
         st.status = 'complete';
         st.resolvedTurn = ctx.session.turn;
