@@ -1,0 +1,31 @@
+{
+  "seed": 20261013,
+  "dev": [
+    "04-glob-match",
+    "06-markdown-table",
+    "08-cron-next",
+    "09-fix-line-diff",
+    "14-argv-parse",
+    "15-fix-ledger",
+    "18-unit-convert",
+    "22-phone-normalize"
+  ],
+  "test": [
+    "01-parse-duration",
+    "02-ini-parse",
+    "03-fix-query-string",
+    "05-fix-retry",
+    "07-fix-path-normalize",
+    "10-next-version",
+    "11-fix-inventory",
+    "12-template-render",
+    "13-fix-csv-write",
+    "16-rle-codec",
+    "17-fix-iso-week",
+    "19-fix-autocomplete",
+    "20-leaderboard",
+    "21-fix-sliding-window",
+    "23-fix-order-workflow",
+    "24-merge-records"
+  ]
+}

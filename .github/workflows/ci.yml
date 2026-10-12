@@ -26,7 +26,9 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - name: Benchmark tasks are valid
-        run: node bench/validate.ts
+        run: |
+          node bench/validate.ts
+          node bench/exp3/validate.ts
       - name: Generated docs are up to date
         run: |
           node scripts/gen-docs.ts
