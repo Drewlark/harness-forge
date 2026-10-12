@@ -1,0 +1,6 @@
+{
+  "id": "s1-autocomplete",
+  "family": "spec",
+  "summary": "Fix the trie-based Autocomplete class in autocomplete.mjs (weights, ordering, limit, case handling, delete). (experiment 3 task 19-fix-autocomplete)",
+  "from": "bench/exp3/tasks/19-fix-autocomplete"
+}

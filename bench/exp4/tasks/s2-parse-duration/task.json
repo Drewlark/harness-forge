@@ -1,0 +1,6 @@
+{
+  "id": "s2-parse-duration",
+  "family": "spec",
+  "summary": "Implement parseDuration and formatDuration for strings like \"1h 30m\". (experiment 3 task 01-parse-duration)",
+  "from": "bench/exp3/tasks/01-parse-duration"
+}

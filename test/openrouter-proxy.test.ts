@@ -61,3 +61,16 @@ test('proxy adds key and routing, passes responses through, records usage, enfor
     await up.close();
   }
 });
+
+test('proxy refuses requests after a run reaches its model-call limit', async () => {
+  const up = await fakeOpenRouter();
+  const proxy = await startOpenRouterProxy({ apiKey: 'k', upstream: up.url, maxRunRequests: 2 });
+  try {
+    const post = () => fetch(`${proxy.baseUrl('r')}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', messages: [] }) });
+    assert.deepEqual([(await post()).status, (await post()).status, (await post()).status], [200, 200, 402]);
+    assert.equal(proxy.calls('r'), 2);
+  } finally {
+    await proxy.close();
+    await up.close();
+  }
+});

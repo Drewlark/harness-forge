@@ -6,7 +6,9 @@
  *   and completion tokens, cost), whatever the harness reports itself.
  * - Routing: the same OpenRouter `provider` preferences are set on every request (for example one
  *   pinned upstream with fallbacks off, so a run's prompt cache is never lost to host switching).
- * - Budget: a run whose recorded spend reaches its cap gets HTTP 402 on later requests.
+ * - Budget: a run whose recorded spend reaches its cap gets HTTP 402 on later requests, and so
+ *   does a run that has made its maximum number of model calls (the same step limit for every
+ *   harness, including ones that have no setting for it).
  * - Key isolation: the key lives only in this process. Harnesses get a base URL of the form
  *   http://127.0.0.1:<port>/run/<runId>/api/v1 and any placeholder key.
  *
@@ -37,6 +39,8 @@ export interface ProxyOptions {
   routing?: Record<string, unknown>;
   /** Per-run spending cap in USD; later requests of a run over its cap get HTTP 402. */
   maxRunCostUsd?: number;
+  /** Per-run cap on chat completion requests; later requests get HTTP 402. */
+  maxRunRequests?: number;
   onRequest?: (r: ProxiedRequest) => void;
 }
 
@@ -44,6 +48,8 @@ export interface RunningProxy {
   port: number;
   baseUrl(runId: string): string;
   spent(runId: string): number;
+  /** Chat completion requests forwarded for a run. */
+  calls(runId: string): number;
   records(runId?: string): ProxiedRequest[];
   close(): Promise<void>;
 }
@@ -62,6 +68,7 @@ export async function startOpenRouterProxy(o: ProxyOptions): Promise<RunningProx
   const upstream = (o.upstream ?? 'https://openrouter.ai').replace(/\/$/, '');
   const all: ProxiedRequest[] = [];
   const spend = new Map<string, number>();
+  const count = new Map<string, number>();
 
   const server = http.createServer(async (req, res) => {
     const m = /^\/run\/([^/]+)(\/api\/v1\/.*)$/.exec(req.url ?? '');
@@ -82,6 +89,11 @@ export async function startOpenRouterProxy(o: ProxyOptions): Promise<RunningProx
         res.writeHead(402, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 402, message: `run ${runId} reached its $${o.maxRunCostUsd} cap` } }));
         return;
       }
+      if (o.maxRunRequests !== undefined && (count.get(runId) ?? 0) >= o.maxRunRequests) {
+        res.writeHead(402, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 402, message: `run ${runId} reached its limit of ${o.maxRunRequests} model calls` } }));
+        return;
+      }
+      count.set(runId, (count.get(runId) ?? 0) + 1);
       try {
         const body = JSON.parse(raw);
         stream = !!body.stream;
@@ -157,6 +169,7 @@ export async function startOpenRouterProxy(o: ProxyOptions): Promise<RunningProx
     port,
     baseUrl: (runId) => `http://127.0.0.1:${port}/run/${encodeURIComponent(runId)}/api/v1`,
     spent: (runId) => spend.get(runId) ?? 0,
+    calls: (runId) => count.get(runId) ?? 0,
     records: (runId) => (runId ? all.filter((r) => r.runId === runId) : [...all]),
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };

@@ -1,0 +1,6 @@
+{
+  "id": "s3-inventory",
+  "family": "spec",
+  "summary": "Fix an inventory module (inventory.mjs + stock.mjs helpers) with reserve/release/commit stock reservations. (experiment 3 task 11-fix-inventory)",
+  "from": "bench/exp3/tasks/11-fix-inventory"
+}

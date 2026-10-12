@@ -1,0 +1,6 @@
+{
+  "id": "s4-template-render",
+  "family": "spec",
+  "summary": "Implement a small Mustache-like render(template, data) with escaping, sections and context lookup. (experiment 3 task 12-template-render)",
+  "from": "bench/exp3/tasks/12-template-render"
+}
