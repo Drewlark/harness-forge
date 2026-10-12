@@ -275,3 +275,17 @@ qwen_qwen3-coder-30b-a3b-instruct__23-fix-order-workflow__A__t2#1
 openai_gpt-oss-20b__10-next-version__A__t2#1
 qwen_qwen3-coder-30b-a3b-instruct__08-cron-next__F__t2#1
 qwen_qwen3-coder-30b-a3b-instruct__15-fix-ledger__F__t2#1
+openai_gpt-oss-20b__13-fix-csv-write__M__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__18-unit-convert__M__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__21-fix-sliding-window__A__t2#1
+openai_gpt-oss-20b__01-parse-duration__M__t2#1
+openai_gpt-oss-20b__07-fix-path-normalize__A__t2#1
+openai_gpt-oss-20b__04-glob-match__A__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__17-fix-iso-week__F__t2#1
+openai_gpt-oss-20b__22-phone-normalize__A__t2#1
+openai_gpt-oss-20b__11-fix-inventory__F__t2#1
+openai_gpt-oss-20b__10-next-version__M__t2#1
+openai_gpt-oss-20b__17-fix-iso-week__F__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__02-ini-parse__F__t2#1
+openai_gpt-oss-20b__12-template-render__F__t2#1
+qwen_qwen3-coder-30b-a3b-instruct__20-leaderboard__M__t2#1
