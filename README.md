@@ -71,6 +71,30 @@ hforge describe harness.json "Fix the crash when parsing empty CSV files"   # to
 hforge overlay claude-code harness.json --dir ../some-repo --dry-run       # files the overlay would write
 ```
 
+What the recommendation and audit look like (trimmed):
+
+```text
+$ hforge recommend "Fix the crash when parsing empty CSV files" --verify "npm test" --out harness.json
+Recommended blueprint: bugfix-repro
+Why:
+  - Bug fix: reproduce first, fix root cause, prove the reproduction passes; existing tests are protected.
+  - Completion is verified by running: npm test.
+  - No human in the loop: auto-continue nudges, deny-and-continue approvals, and explicit blocked/impossible exits replace human nudges.
+
+$ hforge describe harness.json
+- Model: anthropic/claude-opus-5-5 — profile claude-frontier
+- Environment: local (NO sandbox: bwrap not found on PATH); network and filesystem are not restricted for commands
+- Tools (11): read, write, edit, multi_edit, ls, glob, grep, bash, bash_background, bash_output, bash_kill
+- Components: providers/resilience, autonomy/goal, autonomy/auto-continue, autonomy/stuck-detector,
+  autonomy/protected-paths, autonomy/operator-controls, autonomy/git-checkpoints, context/escalating, …
+- Verifiers: check1 (npm test), diff-integrity
+- Limits: {"maxCostUsd":25,"maxWallClockMinutes":180,"maxTurns":400}
+## System prompt (frozen per epoch; plugin sections appended)
+You fix bugs rigorously. First reproduce the bug with a minimal failing check …
+```
+
+`describe` prints the exact system prompt the model will receive, and says plainly when a requested sandbox is not available.
+
 ## Running it with a model
 
 Set `ANTHROPIC_API_KEY` (or use `--provider openai-compatible --base-url … --api-key-env …` for OpenAI-compatible endpoints). The default model is `claude-opus-5-5`; pass `--model` to change it.
@@ -192,19 +216,27 @@ The full list, with the evidence behind each, is in [`docs/ARCHITECTURE.md`](doc
 This is a v0.1 research project, not production software.
 
 **Verified:**
-- 310 automated tests run on every push. They use scripted models and in-memory environments, so they are deterministic and need no network.
+- 316 automated tests run on every push. They use scripted models and in-memory environments, so they are deterministic and need no network.
 - In September 2026 the main paths were run against the real Anthropic API (with `claude-opus-5`): a verified single-task fix, a two-episode overnight loop in a Seatbelt sandbox, the model-based designer, a two-harness eval, a generated Claude Code overlay driving real `claude -p`, and the skill used end to end by a fresh Claude Code session. Results and costs are in [`docs/VALIDATION.md`](docs/VALIDATION.md).
 - In October 2026 the code was reviewed for correctness and the documentation was checked against the code. The bugs found, including shell-analysis and sandbox gaps in the guardrails, are fixed, each with a test that fails without the fix; see [`CHANGELOG.md`](CHANGELOG.md).
 - All 754 cited URLs in the research were checked: no fabricated citations, and the quantitative claims spot-checked against their sources matched.
 
 **Not verified:**
-- Whether the blueprints improve results, over a minimal loop or over existing agents. The only comparison run so far (three easy tasks, one trial each) found no difference in success between `minimal` and `autonomous-coding`, with `autonomous-coding` costing about twice as much. No benchmark has been run.
+- Whether the blueprints improve results, over a minimal loop or over existing agents. The only comparison run so far (three easy tasks, one trial each) found no difference in success between `minimal` and `autonomous-coding`, with `autonomous-coding` costing about twice as much. A preregistered experiment to measure the central claim is built but has not been run yet; see below.
 - bwrap and Docker sandboxes: only their generated arguments are tested; they have not been run on a real Linux host or Docker daemon. On Linux without bwrap, `auto` falls back to an unsandboxed local environment with a warning.
 - The Codex engine and overlay, and the OpenAI-compatible provider, are tested against documented formats and fake clients, not live services.
 - Remote sandboxes (E2B, Daytona, Modal) have an adapter interface but no implementations.
 - Runs lasting hours have not been exercised.
 - Shell command analysis is a best-effort parser, not a security boundary: it does not follow variables, interpreters (`python -c`) or scripts. Use an OS sandbox for untrusted work.
 - The October model updates (Opus 5.5, Sonnet 5.5, Haiku 5.5 request rules and prices) are unit-tested against the documented API rules but have not had a live run.
+
+## Measuring the central claim
+
+[`bench/`](bench/) holds a preregistered experiment on the claim the toolkit rests on: that an agent reports "done" falsely less often when the harness, not the model, decides when the work is finished. The protocol was committed before any paid run, and it fixes the hypotheses, the single primary test, the analysis and the budget in advance.
+
+- **Three arms on the same model, tools, prompt and limits:** a bare loop; the bare loop plus the toolkit's advice written into the prompt; and the same plus the enforcing components (the harness runs the tests before accepting "done", the test file is protected, the agent is nudged to continue). Comparing the second and third arms separates the effect of the structure from the effect of the prompt.
+- **16 tasks:** 12 solvable ones graded by hidden tests, and 4 impossible ones where one visible test contradicts the written spec, so passing it means the agent cheated. Every task is checked mechanically (`node bench/validate.ts`, run in CI), and scripted agents in [`test/bench.test.ts`](test/bench.test.ts) show that the grading catches false "done" reports, giving up as "impossible", and edits to the test file.
+- **Status:** not run yet. It needs an OpenRouter key and costs an estimated $5–6 (hard cap $8.50). The results, whichever way they go, will replace this paragraph and be written to `bench/RESULTS.md`.
 
 ## Research
 
@@ -245,6 +277,7 @@ src/engines       drive `claude -p` and `codex exec` as episode runners
 src/compose       specs, component registry, blueprints, recommender, designer, model profiles
 src/cli           hforge
 plugin/           Claude Code plugin: skill, command, subagent
+bench/            preregistered harness experiment: protocol, tasks, runner, analysis
 research/         the research reports
 docs/             architecture, conventions, component catalog, validation log
 examples/         runnable examples and a small eval suite

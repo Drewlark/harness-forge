@@ -34,6 +34,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Licensed under MIT.
 
 ### Added
+- `bench/`: a preregistered experiment measuring whether harness-run verification reduces false "done" reports, with a three-arm design (bare, prompted, harness), 16 validated tasks (12 solvable, 4 impossible), a resumable budget-capped runner, and the analysis. Task validation runs in CI.
+- The OpenAI-compatible provider passes through the cost OpenRouter reports for each request (`Usage.costUsd`, preferred over the price table), so budgets work for any OpenRouter model, and round-trips OpenRouter `reasoning_details` across tool calls.
 - `research/09-updates-2026-10.md`: developments from mid-September to mid-October 2026 and the claims they affect. Dead links and two misattributed figures in the earlier reports are fixed.
 - README rewritten around what the toolkit does and what has and has not been verified.
 - Contributing guide, editor config and GitHub Actions CI (typecheck, tests, generated-docs check).
