@@ -2,6 +2,7 @@
  * Runs experiment 4 (bench/exp4/PROTOCOL.md) on the same models, tasks and limits:
  *   C  a harness composed per task from harness-forge's components (bench/exp4/composed/)
  *   G  harness-forge's generic `autonomous-coding` blueprint, the same for every task
+ *   B  G with the budget brief (limits.announce), added after trial 1 to test it (not a protocol arm)
  *   H  OpenHands CLI, headless (an autonomous harness as shipped)
  *   A  harness-forge's `minimal` blueprint (optional floor)
  *   O  opencode, headless (kept for reference; an interactive coding tool, not a planned arm)
@@ -43,9 +44,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
 export const COMPOSED_DIR = path.join(HERE, 'composed');
 
-export type Arm4 = 'C' | 'G' | 'H' | 'A' | 'O';
-export const ARM4_NAMES: Record<Arm4, string> = { C: 'hf-composed', G: 'hf-generic', H: 'openhands', A: 'hf-minimal', O: 'opencode' };
-type HfArm = 'C' | 'G' | 'A';
+export type Arm4 = 'C' | 'G' | 'B' | 'H' | 'A' | 'O';
+export const ARM4_NAMES: Record<Arm4, string> = { C: 'hf-composed', G: 'hf-generic', B: 'hf-generic-brief', H: 'openhands', A: 'hf-minimal', O: 'opencode' };
+type HfArm = 'C' | 'G' | 'B' | 'A';
 
 /** The test command a task's brief names (the only configuration arm G gets). */
 export function testCommandOf(task: Task4): string | undefined {
@@ -87,7 +88,7 @@ export function composedSpec(task: Task4, arm: HfArm, cwd: string, journal: stri
   const base: HarnessSpec =
     arm === 'A'
       ? getBlueprint('minimal').build({ cwd })
-      : arm === 'G'
+      : arm === 'G' || arm === 'B'
         ? getBlueprint('autonomous-coding').build({ cwd, ...(verify ? { verify: [verify] } : {}) })
         : (JSON.parse(readFileSync(path.join(COMPOSED_DIR, `${task.id}.json`), 'utf8')) as HarnessSpec);
   return {
@@ -95,8 +96,8 @@ export function composedSpec(task: Task4, arm: HfArm, cwd: string, journal: stri
     model: { ...base.model, provider: 'openai-compatible', model: 'set-by-runner', effort: undefined },
     environment: { ...(base.environment ?? {}), kind: 'local', cwd },
     // The proxy enforces the same cost and call caps on every arm; these make harness-forge stop on its own first.
-    // announce: false keeps both arms as preregistered (the budget brief was added after trial 1).
-    limits: { ...(base.limits ?? {}), maxCostUsd: lim.maxRunCost, maxWallClockMinutes: lim.maxMinutes, maxTurns: lim.maxCalls, announce: false },
+    // announce: false keeps the preregistered arms as run in trial 1; arm B is G with the budget brief.
+    limits: { ...(base.limits ?? {}), maxCostUsd: lim.maxRunCost, maxWallClockMinutes: lim.maxMinutes, maxTurns: lim.maxCalls, announce: arm === 'B' },
     maxTurns: lim.maxCalls,
     telemetry: { ...(base.telemetry ?? {}), journal, console: false },
   };
