@@ -331,6 +331,7 @@ async function main(argv: string[]) {
       if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--json]');
       const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown, variantLabels } = await import('../evals/index.ts');
       const suite = await loadSuiteDir(suiteDir);
+      if (!suite.tasks.length) throw new Error(`no tasks found in ${suiteDir} (expected <task>/instruction.md subdirectories)`);
       const loaded = await Promise.all(specs.map(async (ref) => ({ ref, spec: await loadSpec(ref, v) })));
       // Specs from the same blueprint share a name; without distinct labels one variant would replace the other.
       const labels = variantLabels(loaded.map(({ ref, spec }) => ({ ref, name: spec.name })));
