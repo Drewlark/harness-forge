@@ -236,7 +236,7 @@ test('budgetGovernor warns, wraps up, then stops with budget_exceeded (shared po
   assert.ok(pool.turns >= 5);
 });
 
-test('budgetGovernor states the limits in the system prompt unless announce or visibility is off', async () => {
+test('budgetGovernor states the limits in the system prompt only with announce (and visibility) on', async () => {
   assert.equal(budgetBrief({}), null);
   const brief = budgetBrief({ maxTurns: 150, maxCostUsd: 0.4, maxWallClockMs: 30 * 60_000 })!;
   assert.match(brief, /150 model calls \(each of your responses is one\), \$0\.4 of model cost, 30 minutes/);
@@ -246,10 +246,10 @@ test('budgetGovernor states the limits in the system prompt unless announce or v
     await runAgent({ provider, model: 't', env: new MemoryEnvironment(), plugins: [budgetGovernor(opts)] }, 'go');
     return JSON.stringify(provider.requests[0].system);
   };
-  assert.match(await systemOf({ maxTurns: 40 }), /# Budget.*40 model calls/);
-  assert.doesNotMatch(await systemOf({ maxTurns: 40, announce: false }), /# Budget/);
-  assert.doesNotMatch(await systemOf({ maxTurns: 40, visibleToAgent: false }), /# Budget/);
-  assert.doesNotMatch(await systemOf({}), /# Budget/);
+  assert.match(await systemOf({ maxTurns: 40, announce: true }), /# Budget.*40 model calls/);
+  assert.doesNotMatch(await systemOf({ maxTurns: 40 }), /# Budget/);
+  assert.doesNotMatch(await systemOf({ maxTurns: 40, announce: true, visibleToAgent: false }), /# Budget/);
+  assert.doesNotMatch(await systemOf({ announce: true }), /# Budget/);
 });
 
 test('autoContinue blocks hand-back questions', async () => {

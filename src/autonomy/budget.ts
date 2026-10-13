@@ -1,8 +1,8 @@
 /**
  * Budget governor — hard and soft limits on cost, tokens, turns, tool calls and
  * wall-clock. Soft limit: tell the agent to prioritize and wrap up. Hard limit:
- * one grace turn to summarize, then stop with status 'budget_exceeded'. By default the agent is
- * told its limits up front, with advice on spending fewer calls (see budgetBrief).
+ * one grace turn to summarize, then stop with status 'budget_exceeded'. With `announce`, the agent
+ * is also told its limits up front, with advice on spending fewer calls (see budgetBrief).
  *
  * A BudgetPool can be shared by a parent and all its subagents / outer-loop
  * iterations so fan-out cannot silently multiply spend.
@@ -83,7 +83,10 @@ export interface BudgetGovernorOptions extends BudgetLimits {
   graceTurns?: number;
   /** Show remaining budget to the agent in reminders. Default true. */
   visibleToAgent?: boolean;
-  /** State the limits in the system prompt from the start (see budgetBrief). Default true; needs visibleToAgent. */
+  /**
+   * State the limits in the system prompt from the start (see budgetBrief). Default false: in a
+   * pilot (bench/exp4/RESULTS.md) it cut model calls but not cost. Needs visibleToAgent.
+   */
   announce?: boolean;
 }
 
@@ -115,7 +118,7 @@ export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
   const grace = opts.graceTurns ?? 1;
   let wrapUpTurn: number | null = null;
   const visible = opts.visibleToAgent ?? true;
-  const brief = visible && (opts.announce ?? true) ? budgetBrief(pool.limits) : null;
+  const brief = visible && (opts.announce ?? false) ? budgetBrief(pool.limits) : null;
 
   const check = (session: SessionHandle, phase: 'model' | 'tool' | 'turn') => {
     const w = pool.worst();

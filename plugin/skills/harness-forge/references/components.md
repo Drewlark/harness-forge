@@ -6,7 +6,7 @@ _Generated from the registry (`node scripts/gen-docs.ts`). Use a component in a 
 |---|---|---|---|
 | `autonomy/ask-human` | autonomy | low | ask_human tool answered by a real human channel (with timeout), else an oracle model with project context, else "decide yourself"; answers logged to a decisions file. |
 | `autonomy/auto-continue` | autonomy | none | Tells the agent no human is present; blocks stops that ask questions / seek permission / hand work back, and hedged unverified completions. |
-| `autonomy/budget` | autonomy | none | Hard/soft limits on cost, tokens, turns, tool calls, wall clock; states them to the agent up front with advice on batching, warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes. |
+| `autonomy/budget` | autonomy | none | Hard/soft limits on cost, tokens, turns, tool calls, wall clock; optionally states them to the agent up front (announce), warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes. |
 | `autonomy/git-checkpoints` | autonomy | low | Git commits as checkpoints (on stop, after N file changes, per turn, before context resets). |
 | `autonomy/goal` | autonomy | low | In-session goal tracking: the agent must call update_goal; completion is verified by the harness and audited once before it is accepted; blocked/impossible are explicit, validated exits; stopping early gets a Codex-style continuation + completion audit. |
 | `autonomy/loop-judge` | autonomy | low | Periodic cheap-model judge for semantic loops that exact matching misses; advises, then forces a context reset on repeat confirmation. |
@@ -63,7 +63,7 @@ Tells the agent no human is present; blocks stops that ask questions / seek perm
 
 ### `autonomy/budget`
 
-Hard/soft limits on cost, tokens, turns, tool calls, wall clock; states them to the agent up front with advice on batching, warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes.
+Hard/soft limits on cost, tokens, turns, tool calls, wall clock; optionally states them to the agent up front (announce), warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes.
 
 - **Use when:** Always for unattended runs (spec.limits adds it automatically).
 - **Evidence:** Runaway multi-agent loops ($47k incident); Codex budget wrap-up template; ralph-orchestrator defaults.
@@ -74,7 +74,7 @@ Hard/soft limits on cost, tokens, turns, tool calls, wall clock; states them to 
   - `maxTurns`
   - `maxToolCalls`
   - `maxWallClockMs`
-  - `announce`: default true: state the limits in the system prompt
+  - `announce`: default false: state the limits in the system prompt
 
 ### `autonomy/git-checkpoints`
 

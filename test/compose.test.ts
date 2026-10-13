@@ -40,12 +40,12 @@ test('autonomous-coding harness runs to verified completion via goal tool', asyn
   const sys = JSON.stringify(provider.requests[0].system);
   assert.match(sys, /running autonomously/);
   assert.match(sys, /<objective>/);
-  // The blueprint's default limits are stated to the agent; limits.announce: false leaves them out.
-  assert.match(sys, /# Budget.*400 model calls/);
-  const quiet = new ScriptedProvider([{ text: 'nothing to do' }]);
-  const q = await buildHarness({ ...spec, limits: { ...spec.limits, announce: false }, telemetry: {} }, { provider: quiet, env, task: 'implement f' });
+  // The limits are stated to the agent only with limits.announce.
+  assert.doesNotMatch(sys, /# Budget/);
+  const told = new ScriptedProvider([{ text: 'nothing to do' }]);
+  const q = await buildHarness({ ...spec, limits: { ...spec.limits, announce: true }, telemetry: {} }, { provider: told, env, task: 'implement f' });
   await q.run('implement f');
-  assert.doesNotMatch(JSON.stringify(quiet.requests[0].system), /# Budget/);
+  assert.match(JSON.stringify(told.requests[0].system), /# Budget.*400 model calls/);
 });
 
 test('model profiles select edit format per family', () => {

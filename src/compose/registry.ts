@@ -150,11 +150,11 @@ registerComponent({
 registerComponent({
   name: 'autonomy/budget',
   category: 'autonomy',
-  summary: 'Hard/soft limits on cost, tokens, turns, tool calls, wall clock; states them to the agent up front with advice on batching, warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes.',
+  summary: 'Hard/soft limits on cost, tokens, turns, tool calls, wall clock; optionally states them to the agent up front (announce), warns at 50/80%, one wrap-up turn, then stops with budget_exceeded. Shareable pool across subagents/episodes.',
   whenToUse: 'Always for unattended runs (spec.limits adds it automatically).',
   evidence: 'Runaway multi-agent loops ($47k incident); Codex budget wrap-up template; ralph-orchestrator defaults.',
   overhead: 'none',
-  options: { maxCostUsd: '', maxTokens: '', maxTurns: '', maxToolCalls: '', maxWallClockMs: '', announce: 'default true: state the limits in the system prompt' },
+  options: { maxCostUsd: '', maxTokens: '', maxTurns: '', maxToolCalls: '', maxWallClockMs: '', announce: 'default false: state the limits in the system prompt' },
   build: (o) => ({ plugins: [budgetGovernor(o)] }),
 });
 
