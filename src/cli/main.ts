@@ -14,7 +14,7 @@
  *   hforge report <journal.jsonl>
  *   hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]
  *   hforge design "<task>" [hints] [--context "repo notes"] [--out spec.json]   (LLM designer, validated against the catalog)
- *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3]          (paired comparison report)
+ *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M]  (paired comparison report)
  */
 import { parseArgs } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -67,6 +67,8 @@ const OPTIONS = {
   objective: { type: 'string' },
   spec: { type: 'string', multiple: true },
   trials: { type: 'string' },
+  concurrency: { type: 'string' },
+  'trial-minutes': { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -326,16 +328,26 @@ async function main(argv: string[]) {
     case 'eval': {
       const [suiteDir] = rest;
       const specs: string[] = v.spec ?? [];
-      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3]');
-      const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown } = await import('../evals/index.ts');
+      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--json]');
+      const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown, variantLabels } = await import('../evals/index.ts');
       const suite = await loadSuiteDir(suiteDir);
+      const loaded = await Promise.all(specs.map(async (ref) => ({ ref, spec: await loadSpec(ref, v) })));
+      // Specs from the same blueprint share a name; without distinct labels one variant would replace the other.
+      const labels = variantLabels(loaded.map(({ ref, spec }) => ({ ref, name: spec.name })));
       const variants: Record<string, any> = {};
-      for (const ref of specs) {
-        const spec = await loadSpec(ref, v);
-        variants[spec.name] = async (task: { prompt: string }, env: any) => (await buildHarness({ ...spec, telemetry: {} }, { env, task: task.prompt })).config;
+      for (const [i, { spec }] of loaded.entries()) {
+        variants[labels[i]] = async (task: { prompt: string }, env: any) => (await buildHarness({ ...spec, telemetry: {} }, { env, task: task.prompt })).config;
       }
-      const report = await compareHarnesses({ suite, variants, trials: v.trials ? Number(v.trials) : 3, envFactory: undefined } as any);
-      print(renderComparisonMarkdown(report), false);
+      const report = await compareHarnesses({
+        suite,
+        variants,
+        trials: v.trials ? Number(v.trials) : 3,
+        // Local models serve one request at a time: use --concurrency 1 so timeouts measure the model, not the queue.
+        concurrency: v.concurrency ? Number(v.concurrency) : undefined,
+        timeoutMs: v['trial-minutes'] ? Number(v['trial-minutes']) * 60_000 : undefined,
+        envFactory: undefined,
+      } as any);
+      print(v.json ? report : renderComparisonMarkdown(report), Boolean(v.json));
       return;
     }
     default:

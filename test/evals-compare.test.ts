@@ -250,3 +250,14 @@ test('analyzeFailures over real eval trials builds a histogram', async () => {
   assert.ok(verdicts[1].error);
   assert.match(judge.requests[0].messages[0].content[0].type === 'text' ? judge.requests[0].messages[0].content[0].text : '', /reasoning_action_mismatch/);
 });
+
+test('variantLabels keeps unique spec names and labels shared ones by file name', async () => {
+  const { variantLabels } = await import('../src/evals/index.ts');
+  assert.deepEqual(variantLabels([{ ref: 'a.json', name: 'minimal' }, { ref: 'b.json', name: 'autonomous-coding' }]), ['minimal', 'autonomous-coding']);
+  assert.deepEqual(
+    variantLabels([{ ref: 'specs/gemma.json', name: 'autonomous-coding' }, { ref: 'specs/qwen.json', name: 'autonomous-coding' }, { ref: 'minimal', name: 'minimal' }]),
+    ['gemma', 'qwen', 'minimal'],
+  );
+  // Same file name in two directories still yields distinct labels.
+  assert.deepEqual(variantLabels([{ ref: 'x/h.json', name: 'n' }, { ref: 'y/h.json', name: 'n' }]), ['h', 'n#2']);
+});
