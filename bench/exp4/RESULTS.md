@@ -52,7 +52,7 @@ G's L2 run reached the 150-call limit before it finished, so its last state was 
 
 C used fewer calls, not more tool calls per call: both arms average 1.0 to 1.3 tool calls per model response. The difference is in the number of tool calls. G reads and edits in smaller steps: on L1 it made 45 reads and 33 file edits against C's 19 and 10; on L2, 83 reads and 44 edits against 36 and 17. Every composed prompt tells the agent its budget ("about 150 model calls") and how to work within it (read several files with one `cat`, write each module in one go); the generic blueprint does neither, and its budget component only warns at 50% and 80% of a limit. This is the likeliest explanation of the difference, but it is an observation from transcripts, not something the experiment tested.
 
-Following this, harness-forge's budget component now states the limits and this advice to every agent by default (see `CHANGELOG.md`); both arms of this experiment keep the old behavior (`limits.announce: false`), so trial 2 would run as trial 1 did. Whether the brief makes the generic harness as economical as the composed ones has not been measured.
+Following this, harness-forge's budget component now states the limits and this advice to every agent by default (see `CHANGELOG.md`); both arms of this experiment keep the old behavior (`limits.announce: false`), so trial 2 would run as trial 1 did. A pilot of the change (below) did not support the explanation.
 
 ## Data checks
 
@@ -68,16 +68,20 @@ Following this, harness-forge's budget component now states the limits and this 
 
 ## Pilot: the generic harness with the budget brief (arm B)
 
-After trial 1, harness-forge's budget component was changed to state the run's limits to the agent from the start, with advice on spending fewer calls (commit bcce07b). Arm B is G with that brief on, everything else as in trial 1. It was run as a small pilot ([`results/pilot-brief.jsonl`](results/pilot-brief.jsonl), budget $1.00); the budget stopped it after 3 of the 6 tasks.
+After trial 1, harness-forge's budget component was changed to state the run's limits to the agent from the start, with advice on spending fewer calls (commit bcce07b), on the guess that this explains C's lower cost. Arm B is G with that brief on, everything else as in trial 1: one run per task, [`results/pilot-brief.jsonl`](results/pilot-brief.jsonl) (L3, L4, L6, stopped there by its budget) and [`results/pilot-brief-2.jsonl`](results/pilot-brief-2.jsonl) (L1, L2, L5). It is a pilot run after the fact on different hours, not part of the preregistered comparison.
 
-**Prices changed between the runs.** OpenRouter lists time-of-day prices for the DeepSeek endpoint: on weekdays half price from 00:00 to 01:00, 04:00 to 06:00 and 10:00 to 24:00 UTC, full price from 01:00 to 04:00 and 06:00 to 10:00, and half price all weekend. Trial 1 ran from 22:59 to 00:36 UTC, so every one of its runs was billed at half price (each run's billed cost equals its tokens at $0.15 / $0.003 / $0.60 per million input / cached input / output tokens, to the cent), and the C vs G comparison above is not affected. The pilot ran from 01:18 to 01:38 and was billed at full price, exactly twice that. Its costs below are its tokens at the half price, to compare with trial 1; billed costs are in the records.
+**Prices changed between runs.** OpenRouter lists time-of-day prices for the DeepSeek endpoint: on weekdays half price from 00:00 to 01:00, 04:00 to 06:00 and 10:00 to 24:00 UTC, full price from 01:00 to 04:00 and 06:00 to 10:00, and half price all weekend. Trial 1 ran from 22:59 to 00:36 UTC, so every one of its runs was billed at half price (each run's billed cost equals its tokens at $0.15 / $0.003 / $0.60 per million input / cached input / output tokens, to the cent), and the C vs G comparison above is not affected. B's first three runs (01:18 to 01:38) were billed at full price, exactly twice that; the other three ran from 04:01 to 04:58 at half price. The costs below are every run's tokens at the half price; billed costs are in the records.
 
 | Task | G (trial 1) | B (pilot) | C (trial 1) |
 |---|---|---|---|
+| L1 | met, 116 calls, $0.147 | met, 150 calls, $0.253 | met, 50 calls, $0.073 |
+| L2 | **not met**, 150 calls, $0.247 | met, 115 calls, $0.221 | **not met**, 97 calls, $0.182 |
 | L3 | met, 125 calls, $0.141 | met, 56 calls, $0.085 | met, 100 calls, $0.122 |
 | L4 | met, 76 calls, $0.102 | met, 62 calls, $0.083 | met, 58 calls, $0.062 |
+| L5 | met, 66 calls, $0.061 | met, 62 calls, $0.074 | met, 57 calls, $0.076 |
 | L6 | met, 42 calls, $0.061 | met, 56 calls, $0.091 | met, 47 calls, $0.069 |
+| Mean | 5/6, 96 calls, $0.126 | 6/6, 84 calls, $0.135 | 5/6, 68 calls, $0.097 |
 
-With the brief, the generic harness used fewer calls and cost less on L3 and L4 and more on L6; over the three tasks its mean cost ($0.086) is close to C's ($0.084) and below G's ($0.101). Three tasks with one run each cannot tell this from run-to-run variation. Writing whole files (which the brief allows) did not drive L6's cost: B wrote less file content than G there (63k against 72k characters) but ran twice as many shell commands (45 against 23).
+The brief did not make the generic harness cheaper: B cost less than G on three tasks and more on three, and slightly more on average (+$0.008). It used fewer calls on four tasks, but on L1 it reached the 150-call limit (finishing on the last call) where G used 116. B met the intent on L2, which both trial-1 arms missed; with one run per cell that may be chance. So the guess was wrong, or at least the brief does not capture it: stating the budget is not what makes the composed harnesses cheaper. What remains is everything else the composer wrote for each task (task-specific instructions, checks and work order), which this experiment does not separate.
 
 Any further run should be scheduled in a half-price window or compared on token counts at a fixed price, not on billed cost.
