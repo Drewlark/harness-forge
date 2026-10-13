@@ -40,6 +40,14 @@ export interface HarnessSpec {
     utilityModel?: string;
     /** Model profile id override (see compose/profiles.ts). */
     profile?: string;
+    /**
+     * Context window the server actually serves, in tokens. Context strategies size their
+     * mask/compact/hard thresholds from it. Set it for local servers (Ollama, LM Studio,
+     * vLLM) whose window is smaller than the openai-compatible default of 128k, or
+     * requests overflow and the server silently drops the oldest messages.
+     * openai-compatible only.
+     */
+    contextWindow?: number;
   };
   environment: {
     kind: 'local' | 'memory' | 'seatbelt' | 'bwrap' | 'docker' | 'worktree' | 'auto';
@@ -89,6 +97,10 @@ export function validateSpec(spec: HarnessSpec): string[] {
   if (!spec.name) problems.push('name is required');
   if (!spec.model?.model) problems.push('model.model is required');
   if (!['anthropic', 'openai-compatible', 'scripted'].includes(spec.model?.provider)) problems.push(`unknown model.provider ${spec.model?.provider}`);
+  if (spec.model?.contextWindow !== undefined) {
+    if (!Number.isInteger(spec.model.contextWindow) || spec.model.contextWindow < 1024) problems.push('model.contextWindow must be an integer ≥ 1024');
+    else if (spec.model.provider !== 'openai-compatible') problems.push('model.contextWindow is only supported for provider openai-compatible');
+  }
   if (!spec.environment?.kind) problems.push('environment.kind is required');
   if (!spec.tools?.preset) problems.push('tools.preset is required');
   const names = new Set((spec.verifiers ?? []).map((v) => v.name));

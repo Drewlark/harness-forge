@@ -68,7 +68,12 @@ export function createProvider(model: HarnessSpec['model']): ModelProvider {
     case 'anthropic':
       return new AnthropicProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : undefined, baseURL: model.baseURL });
     case 'openai-compatible':
-      return new OpenAICompatibleProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY, baseURL: model.baseURL, name: model.baseURL ? new URL(model.baseURL).hostname : 'openai' });
+      return new OpenAICompatibleProvider({
+        apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY,
+        baseURL: model.baseURL,
+        name: model.baseURL ? new URL(model.baseURL).hostname : 'openai',
+        ...(model.contextWindow ? { capabilities: { contextWindow: model.contextWindow } } : {}),
+      });
     case 'scripted':
       throw new Error('scripted provider must be passed programmatically via BuildOptions.provider');
   }
