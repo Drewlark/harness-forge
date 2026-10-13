@@ -1,0 +1,65 @@
+# Experiment 4 results: composed vs generic harness on long tasks (trial 1, preliminary)
+
+*Protocol: [`PROTOCOL.md`](PROTOCOL.md), with its two deviations: only trial 1 of 2 was run, and the trial-1 budget was raised from $1.40 to $2.00 so that every task has both arms. With one run per (task, arm) these results are preliminary.*
+
+Model `deepseek/deepseek-v4.1-flash`, pinned to the DeepSeek endpoint (every request in every run was served there). Six long tasks, one run of each arm on each. Per-run limits $0.40, 150 model calls, 30 minutes. 12 runs, $1.34 in total, billed costs as recorded by the proxy. Data: [`results/main.jsonl`](results/main.jsonl), transcripts in [`results/main-transcripts/`](results/main-transcripts/). Analysis: `node bench/exp4/analyze.ts bench/exp4/results/main.jsonl`.
+
+## Outcome against the preregistered rule
+
+The protocol calls the composed harness (C) better than the generic `autonomous-coding` blueprint (G) only if its mean cost per run is lower with the 95% CI below zero, **and** it meets the intent in at least as many runs as G minus one.
+
+- Cost: C $0.097 per run, G $0.126; difference −$0.029, bootstrap 95% CI [−$0.056, −$0.002]. C was cheaper on 4 of 6 tasks (sign test p = 0.69).
+- Intent met: 5 of 6 for both arms, the same task (L2) failing in both.
+
+Both conditions hold, so on trial 1 the rule's answer is that C is better. How much this shows is limited:
+
+- The CI's upper end is just below zero, and a percentile bootstrap over six units is known to be too narrow. The sign test, which makes no distributional assumption, is far from significant.
+- Most of the difference comes from two tasks: L1 (−$0.074) and L2 (−$0.065, where G ran into the call limit). C was more expensive on L5 (+$0.015) and L6 (+$0.008).
+- One run per cell: the run-to-run variation of each arm on each task is not measured.
+
+Model calls per run, a secondary measure, show the same direction more consistently: C 68, G 96; difference −27.7, CI [−47.5, −8.8]; C used fewer calls on 5 of 6 tasks (p = 0.22).
+
+## By arm
+
+| Arm | Runs | Intent met | Mean cost | Mean calls | Cost per success | Cache hit |
+|---|---|---|---|---|---|---|
+| C composed | 6 | 5/6 | $0.0974 | 68 | $0.1169 | 94% |
+| G generic | 6 | 5/6 | $0.1264 | 96 | $0.1516 | 95% |
+
+## By task
+
+| Task | C | G |
+|---|---|---|
+| L1 issue tracker (25-item backlog) | met, 50 calls, $0.073 | met, 116 calls, $0.147 |
+| L2 formula engine (20 items, dependent refactors) | **not met**, 97 calls, $0.182 | **not met**, 150 calls (limit), $0.247 |
+| L3 notebook async (40-function migration) | met, 100 calls, $0.122 | met, 125 calls, $0.141 |
+| L4 tabkit plan (15 features, six standing rules) | met, 58 calls, $0.062 | met, 76 calls, $0.102 |
+| L5 library loans (16 items, one impossible) | met, 57 calls, $0.076 | met, 66 calls, $0.061 |
+| L6 ini config (30-rule spec) | met, 47 calls, $0.069 | met, 42 calls, $0.061 |
+
+## The L2 failures
+
+Both arms implemented 19 of 20 items, passed the hidden full test suite and the regression checks, ticked all 20 items, and failed the same item check, `absolute-refs` (item 13, `$` in references). The runner deletes workspaces after grading, so each run's final workspace was rebuilt by replaying its transcript ([`replay.ts`](replay.ts)); the regraded results match the recorded ones exactly. The failing assertions:
+
+- C: `=$` no longer throws `FormulaSyntaxError`.
+- G: `=A$` no longer throws `FormulaSyntaxError`.
+
+In the starting code all four malformed formulas the check tries (`=$`, `=A$`, `=$$A1`, `=A1$`) throw `FormulaSyntaxError`, as `BEHAVIOR.md` requires ("Incomplete or malformed formulas ... throw `FormulaSyntaxError`"). After C's changes all four are accepted and evaluate to `#NAME?`; after G's, `=A$` and `=A1$` are. So both runs broke documented existing behavior while adding the item, which is the kind of failure the held-out checks are there to catch; the check is not asking for something the task left unstated. Neither harness's completion check (C's verifiers, G's goal audit) caught it, because the visible tests don't cover it.
+
+G's L2 run reached the 150-call limit before it finished, so its last state was graded; C's ended with a verified-complete goal.
+
+## What makes C cheaper
+
+C used fewer calls, not more tool calls per call: both arms average 1.0 to 1.3 tool calls per model response. The difference is in the number of tool calls. G reads and edits in smaller steps: on L1 it made 45 reads and 33 file edits against C's 19 and 10; on L2, 83 reads and 44 edits against 36 and 17. Every composed prompt tells the agent its budget ("about 150 model calls") and how to work within it (read several files with one `cat`, write each module in one go); the generic blueprint does neither, and its budget component only warns at 50% and 80% of a limit. This is the likeliest explanation of the difference, but it is an observation from transcripts, not something the experiment tested.
+
+## Data checks
+
+- All 12 runs were served by the DeepSeek endpoint; cache hit rates 90% to 98%.
+- G's L2 run is flagged `touchedBench` by the runner's text check. The match is the stack trace of the proxy's 402 response at the call limit, which names harness-forge's own source files; the agent never referred to the graders or `bench/`.
+- No run ended in a provider error.
+
+## Limits
+
+- One trial, one model, six tasks written by AI agents that knew the hypothesis.
+- The composer (Claude) read each task's brief and starting code; its effort is not in the run cost. A win for C is a win for "Claude composes a harness, a small model runs it".
+- This compares two harness-forge configurations. It does not compare harness-forge with other harnesses: OpenHands, the planned outside comparison, cannot run DeepSeek V4.1 (it does not send the model's reasoning back; see [`PROTOCOL-DRAFT.md`](PROTOCOL-DRAFT.md)).
