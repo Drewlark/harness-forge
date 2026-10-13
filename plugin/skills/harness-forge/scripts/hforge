@@ -1,0 +1,34 @@
+#!/bin/sh
+# Launcher for the harness-forge CLI that works however the skill was installed.
+#
+# The skill can live in a repo checkout, be symlinked into .claude/skills/, or be
+# copied by `claude plugin install` into ~/.claude/plugins/cache/, which holds the
+# plugin directory only and not the toolkit. Find a toolkit root, in order:
+#   1. $HARNESS_FORGE_ROOT
+#   2. the checkout this script physically lives in (repo or symlinked skill)
+#   3. a marketplace clone made by `claude plugin marketplace add Drewlark/harness-forge`
+#   4. ~/harness-forge
+# `hforge --root` prints the resolved root instead of running the CLI.
+
+is_root() { [ -n "$1" ] && [ -f "$1/src/cli/main.ts" ]; }
+
+here=$(cd -P "$(dirname "$0")" && pwd)
+root=""
+for candidate in \
+  "${HARNESS_FORGE_ROOT:-}" \
+  "$(cd "$here/../../../.." 2>/dev/null && pwd)" \
+  "$HOME/.claude/plugins/marketplaces/harness-forge" \
+  "$HOME/harness-forge"; do
+  if is_root "$candidate"; then root=$candidate; break; fi
+done
+
+if [ -z "$root" ]; then
+  echo "hforge: harness-forge toolkit not found." >&2
+  echo "  Clone it and point HARNESS_FORGE_ROOT at the checkout:" >&2
+  echo "    git clone https://github.com/Drewlark/harness-forge ~/harness-forge && (cd ~/harness-forge && npm install)" >&2
+  echo "    export HARNESS_FORGE_ROOT=~/harness-forge" >&2
+  exit 127
+fi
+
+if [ "${1:-}" = "--root" ]; then echo "$root"; exit 0; fi
+exec node "$root/src/cli/main.ts" "$@"

@@ -113,10 +113,16 @@ const result = await session.run('Make the test suite pass without modifying tes
 - a `/forge` command
 - a `harness-architect` subagent
 
-To use it in a project, either install the plugin or symlink the skill:
+To install the plugin (skill, command and subagent), add this repo as a marketplace:
+```bash
+claude plugin marketplace add Drewlark/harness-forge
+claude plugin install harness-forge@harness-forge
+```
+Or symlink just the skill into a project:
 ```bash
 mkdir -p .claude/skills && ln -s /path/to/harness-forge/plugin/skills/harness-forge .claude/skills/harness-forge
 ```
+The skill runs the CLI through `plugin/skills/harness-forge/scripts/hforge`, which finds the toolkit in this order: `$HARNESS_FORGE_ROOT`, the checkout the skill lives in, the marketplace clone, then `~/harness-forge`. A plugin install copies only `plugin/`, so the launcher uses the marketplace clone. Run `npm install` in whichever checkout it finds if you want the provider SDKs; `hforge --root` prints the path.
 Then ask: *"Design a harness to migrate our API handlers to the new router overnight"*, or run `/forge <task>`.
 
 ## Blueprints
