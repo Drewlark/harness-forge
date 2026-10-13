@@ -14,7 +14,7 @@ import { commandVerifier, customVerifier, fileVerifier, testScoreFromOutput } fr
 import { stopGate } from '../src/autonomy/stop-gate.ts';
 import { goalTracker, similar } from '../src/autonomy/goal.ts';
 import { stuckDetector } from '../src/autonomy/stuck.ts';
-import { budgetGovernor, BudgetPool } from '../src/autonomy/budget.ts';
+import { budgetBrief, budgetGovernor, BudgetPool } from '../src/autonomy/budget.ts';
 import { autoContinue, looksLikeHandBack } from '../src/autonomy/nudge.ts';
 import { protectedPaths, killSwitch, steerFile, shellWriteTargets, diffIntegrityVerifier } from '../src/autonomy/integrity.ts';
 import { denyAndContinue, modelApprover } from '../src/autonomy/human.ts';
@@ -234,6 +234,22 @@ test('budgetGovernor warns, wraps up, then stops with budget_exceeded (shared po
   assert.match(all, /Budget check/);
   assert.match(all, /BUDGET EXHAUSTED/);
   assert.ok(pool.turns >= 5);
+});
+
+test('budgetGovernor states the limits in the system prompt unless announce or visibility is off', async () => {
+  assert.equal(budgetBrief({}), null);
+  const brief = budgetBrief({ maxTurns: 150, maxCostUsd: 0.4, maxWallClockMs: 30 * 60_000 })!;
+  assert.match(brief, /150 model calls \(each of your responses is one\), \$0\.4 of model cost, 30 minutes/);
+  assert.match(brief, /read several files with one command/);
+  const systemOf = async (opts: Parameters<typeof budgetGovernor>[0]) => {
+    const provider = new ScriptedProvider([{ text: 'done' }]);
+    await runAgent({ provider, model: 't', env: new MemoryEnvironment(), plugins: [budgetGovernor(opts)] }, 'go');
+    return JSON.stringify(provider.requests[0].system);
+  };
+  assert.match(await systemOf({ maxTurns: 40 }), /# Budget.*40 model calls/);
+  assert.doesNotMatch(await systemOf({ maxTurns: 40, announce: false }), /# Budget/);
+  assert.doesNotMatch(await systemOf({ maxTurns: 40, visibleToAgent: false }), /# Budget/);
+  assert.doesNotMatch(await systemOf({}), /# Budget/);
 });
 
 test('autoContinue blocks hand-back questions', async () => {

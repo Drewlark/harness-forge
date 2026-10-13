@@ -272,7 +272,7 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
   // Limits
   const l = spec.limits;
   const pool = opts.budgetPool ?? (l ? new BudgetPool({ maxCostUsd: l.maxCostUsd, maxTokens: l.maxTokens, maxTurns: l.maxTurns, maxToolCalls: l.maxToolCalls, maxWallClockMs: l.maxWallClockMinutes ? l.maxWallClockMinutes * 60_000 : undefined }) : undefined);
-  if (pool && !spec.outerLoop) plugins.push(budgetGovernor({ pool }));
+  if (pool && !spec.outerLoop) plugins.push(budgetGovernor({ pool, announce: l?.announce }));
 
   // Telemetry
   const t = spec.telemetry;

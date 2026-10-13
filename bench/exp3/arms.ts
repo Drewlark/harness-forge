@@ -52,6 +52,8 @@ export function arm3Spec(arm: Exclude<Arm3, 'M'>, p: Arm3Params): HarnessSpec {
     name: `exp3-${ARM3_NAMES[arm]}`,
     model: { ...spec.model, provider: 'openai-compatible', model: p.model, baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY', effort: undefined },
     environment: { ...spec.environment, kind: 'local', cwd: p.cwd },
+    // As run: the budget brief (limits.announce) did not exist yet.
+    ...(spec.limits ? { limits: { ...spec.limits, announce: false } } : {}),
     // maxTurns is enforced twice on purpose: limits.maxTurns (the blueprint's budget, which warns
     // as it nears) and the session's hard cap, so no arm can exceed it.
     maxTurns: p.maxTurns,

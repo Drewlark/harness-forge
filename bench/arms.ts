@@ -40,7 +40,8 @@ export function armSpec(arm: ArmId, p: ArmParams): HarnessSpec {
     components: [{ use: 'providers/resilience' }],
     // Cost and time caps only: a turn limit in `limits` would make the budget governor warn the
     // agent as it approaches, which is a nudge the bare arm must not get. maxTurns stops silently.
-    limits: { maxCostUsd: p.maxCostUsd, maxWallClockMinutes: p.maxMinutes },
+    // announce: false keeps experiments 1 and 2 as they were run (the brief came later).
+    limits: { maxCostUsd: p.maxCostUsd, maxWallClockMinutes: p.maxMinutes, announce: false },
     maxTurns: p.maxTurns,
     telemetry: { journal: p.journal, console: false },
   };

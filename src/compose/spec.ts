@@ -66,7 +66,8 @@ export interface HarnessSpec {
     approver?: 'deny' | 'model';
     rules?: { allow?: string[]; ask?: string[]; deny?: string[]; forbid?: string[] };
   };
-  limits?: { maxTurns?: number; maxCostUsd?: number; maxWallClockMinutes?: number; maxToolCalls?: number; maxTokens?: number };
+  /** `announce: false` keeps the limits out of the system prompt (they are still enforced and warned about). */
+  limits?: { maxTurns?: number; maxCostUsd?: number; maxWallClockMinutes?: number; maxToolCalls?: number; maxTokens?: number; announce?: boolean };
   telemetry?: { journal?: string; console?: boolean | 'verbose'; otlpEndpoint?: string };
   /** When present, the harness runs as an outer loop of fresh-context episodes. */
   outerLoop?: {

@@ -1,7 +1,8 @@
 /**
  * Budget governor — hard and soft limits on cost, tokens, turns, tool calls and
  * wall-clock. Soft limit: tell the agent to prioritize and wrap up. Hard limit:
- * one grace turn to summarize, then stop with status 'budget_exceeded'.
+ * one grace turn to summarize, then stop with status 'budget_exceeded'. By default the agent is
+ * told its limits up front, with advice on spending fewer calls (see budgetBrief).
  *
  * A BudgetPool can be shared by a parent and all its subagents / outer-loop
  * iterations so fan-out cannot silently multiply spend.
@@ -82,6 +83,29 @@ export interface BudgetGovernorOptions extends BudgetLimits {
   graceTurns?: number;
   /** Show remaining budget to the agent in reminders. Default true. */
   visibleToAgent?: boolean;
+  /** State the limits in the system prompt from the start (see budgetBrief). Default true; needs visibleToAgent. */
+  announce?: boolean;
+}
+
+/**
+ * A system-prompt section stating the run's limits and how to work within them, or null when
+ * there are none. Without it the agent learns of a limit only at the 50% warning, and works in
+ * many small steps (one read, one edit, one test run per response) that cost a model call each.
+ */
+export function budgetBrief(limits: BudgetLimits): string | null {
+  const parts = [
+    limits.maxTurns && `${limits.maxTurns} model calls (each of your responses is one)`,
+    limits.maxToolCalls && `${limits.maxToolCalls} tool calls`,
+    limits.maxCostUsd && `$${limits.maxCostUsd} of model cost`,
+    limits.maxTokens && `${limits.maxTokens} tokens`,
+    limits.maxWallClockMs && `${Math.round(limits.maxWallClockMs / 60_000)} minutes`,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  return [
+    `# Budget`,
+    `This run has fixed limits: ${parts.join(', ')}. When one is reached you get one response to wrap up, then the run stops, finished or not.`,
+    `Spend calls on progress: read several files with one command, make all the changes a file needs in one edit (or rewrite it whole), and run the tests after a group of related changes rather than after each one. Do not skip a check the task needs to save calls.`,
+  ].join('\n');
 }
 
 export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
@@ -91,6 +115,7 @@ export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
   const grace = opts.graceTurns ?? 1;
   let wrapUpTurn: number | null = null;
   const visible = opts.visibleToAgent ?? true;
+  const brief = visible && (opts.announce ?? true) ? budgetBrief(pool.limits) : null;
 
   const check = (session: SessionHandle, phase: 'model' | 'tool' | 'turn') => {
     const w = pool.worst();
@@ -124,6 +149,7 @@ export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
 
   return {
     name: 'budget',
+    ...(brief ? { systemSections: [{ id: 'budget', order: 800, text: brief }] } : {}),
     setup(session) {
       session.state.set('budget.pool', pool);
     },

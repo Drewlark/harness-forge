@@ -52,6 +52,8 @@ G's L2 run reached the 150-call limit before it finished, so its last state was 
 
 C used fewer calls, not more tool calls per call: both arms average 1.0 to 1.3 tool calls per model response. The difference is in the number of tool calls. G reads and edits in smaller steps: on L1 it made 45 reads and 33 file edits against C's 19 and 10; on L2, 83 reads and 44 edits against 36 and 17. Every composed prompt tells the agent its budget ("about 150 model calls") and how to work within it (read several files with one `cat`, write each module in one go); the generic blueprint does neither, and its budget component only warns at 50% and 80% of a limit. This is the likeliest explanation of the difference, but it is an observation from transcripts, not something the experiment tested.
 
+Following this, harness-forge's budget component now states the limits and this advice to every agent by default (see `CHANGELOG.md`); both arms of this experiment keep the old behavior (`limits.announce: false`), so trial 2 would run as trial 1 did. Whether the brief makes the generic harness as economical as the composed ones has not been measured.
+
 ## Data checks
 
 - All 12 runs were served by the DeepSeek endpoint; cache hit rates 90% to 98%.

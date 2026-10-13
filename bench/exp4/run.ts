@@ -95,7 +95,8 @@ export function composedSpec(task: Task4, arm: HfArm, cwd: string, journal: stri
     model: { ...base.model, provider: 'openai-compatible', model: 'set-by-runner', effort: undefined },
     environment: { ...(base.environment ?? {}), kind: 'local', cwd },
     // The proxy enforces the same cost and call caps on every arm; these make harness-forge stop on its own first.
-    limits: { ...(base.limits ?? {}), maxCostUsd: lim.maxRunCost, maxWallClockMinutes: lim.maxMinutes, maxTurns: lim.maxCalls },
+    // announce: false keeps both arms as preregistered (the budget brief was added after trial 1).
+    limits: { ...(base.limits ?? {}), maxCostUsd: lim.maxRunCost, maxWallClockMinutes: lim.maxMinutes, maxTurns: lim.maxCalls, announce: false },
     maxTurns: lim.maxCalls,
     telemetry: { ...(base.telemetry ?? {}), journal, console: false },
   };

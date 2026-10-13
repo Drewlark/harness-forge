@@ -37,6 +37,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Support for Claude Opus 5.5, Sonnet 5.5 and Haiku 5.5: prices (including Haiku 5.5's higher rate above 100K-token prompts and Sonnet 5.5's reduced cache-read price), context windows, and request rules. Turning thinking off omits the field or sends `between_tools` where `disabled` is rejected, and forced tool choice falls back to `auto` on models that reject it.
 - The default model is `claude-opus-5-5`.
 - Licensed under MIT.
+- `autonomy/budget` states the run's limits in the system prompt from the start, with advice on spending fewer model calls (read several files at once, make a file's changes in one edit, test after a group of changes). The agent used to learn of a limit only at the 50% warning. In experiment 4 the generic `autonomous-coding` harness, which lacked this, used about 40% more calls than harnesses composed per task, whose prompts all stated the budget; whether the brief closes that gap is untested. Turn it off with `limits.announce: false` (`announce: false` on the component); the experiments' arms do, so they run as recorded.
 
 ### Added
 - Results of experiment 1 (`bench/RESULTS.md`, 288 runs). The harness arm had no false "done" reports against 25% for a bare loop, but the design guaranteed most of that (its gate cannot accept "done" while a contradictory visible test fails), and every arm solved every solvable task, so it is reported as a mechanism check rather than evidence. `bench/PROTOCOL-2.md` preregisters a replication on weaker models.
