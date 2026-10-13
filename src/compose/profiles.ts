@@ -87,7 +87,7 @@ export const PROFILES: ModelProfile[] = [
   },
   {
     id: 'open-weights',
-    match: ['qwen', 'llama', 'deepseek', 'mistral', 'glm', 'kimi', 'gpt-oss'],
+    match: ['qwen', 'llama', 'deepseek', 'mistral', 'mixtral', 'glm', 'kimi', 'gpt-oss', 'gemma', 'phi', 'granite', 'olmo', 'nemotron'],
     editFormat: 'str_replace',
     readBeforeEdit: true,
     todoTool: true,
