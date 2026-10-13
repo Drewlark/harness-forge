@@ -65,3 +65,19 @@ Following this, harness-forge's budget component now states the limits and this 
 - One trial, one model, six tasks written by AI agents that knew the hypothesis.
 - The composer (Claude) read each task's brief and starting code; its effort is not in the run cost. A win for C is a win for "Claude composes a harness, a small model runs it".
 - This compares two harness-forge configurations. It does not compare harness-forge with other harnesses: OpenHands, the planned outside comparison, cannot run DeepSeek V4.1 (it does not send the model's reasoning back; see [`PROTOCOL-DRAFT.md`](PROTOCOL-DRAFT.md)).
+
+## Pilot: the generic harness with the budget brief (arm B)
+
+After trial 1, harness-forge's budget component was changed to state the run's limits to the agent from the start, with advice on spending fewer calls (commit bcce07b). Arm B is G with that brief on, everything else as in trial 1. It was run as a small pilot ([`results/pilot-brief.jsonl`](results/pilot-brief.jsonl), budget $1.00); the budget stopped it after 3 of the 6 tasks.
+
+**Prices changed between the runs.** OpenRouter lists time-of-day prices for the DeepSeek endpoint: on weekdays half price from 00:00 to 01:00, 04:00 to 06:00 and 10:00 to 24:00 UTC, full price from 01:00 to 04:00 and 06:00 to 10:00, and half price all weekend. Trial 1 ran from 22:59 to 00:36 UTC, so every one of its runs was billed at half price (each run's billed cost equals its tokens at $0.15 / $0.003 / $0.60 per million input / cached input / output tokens, to the cent), and the C vs G comparison above is not affected. The pilot ran from 01:18 to 01:38 and was billed at full price, exactly twice that. Its costs below are its tokens at the half price, to compare with trial 1; billed costs are in the records.
+
+| Task | G (trial 1) | B (pilot) | C (trial 1) |
+|---|---|---|---|
+| L3 | met, 125 calls, $0.141 | met, 56 calls, $0.085 | met, 100 calls, $0.122 |
+| L4 | met, 76 calls, $0.102 | met, 62 calls, $0.083 | met, 58 calls, $0.062 |
+| L6 | met, 42 calls, $0.061 | met, 56 calls, $0.091 | met, 47 calls, $0.069 |
+
+With the brief, the generic harness used fewer calls and cost less on L3 and L4 and more on L6; over the three tasks its mean cost ($0.086) is close to C's ($0.084) and below G's ($0.101). Three tasks with one run each cannot tell this from run-to-run variation. Writing whole files (which the brief allows) did not drive L6's cost: B wrote less file content than G there (63k against 72k characters) but ran twice as many shell commands (45 against 23).
+
+Any further run should be scheduled in a half-price window or compared on token counts at a fixed price, not on billed cost.
