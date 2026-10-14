@@ -63,6 +63,22 @@ export async function compareHarnesses(opts: CompareHarnessesOptions): Promise<C
   return compareResults(results, { baseline: opts.baseline, metric: opts.metric, title: opts.title, seed: opts.stats?.seed });
 }
 
+/**
+ * Report labels for variants loaded from spec files. A spec keeps its own name unless
+ * another spec shares it (e.g. two specs from the same blueprint), in which case the
+ * file name without extension is used. Remaining clashes get `#2`, `#3`, ….
+ */
+export function variantLabels(entries: ReadonlyArray<{ ref: string; name: string }>): string[] {
+  const shared = (n: string) => entries.filter((e) => e.name === n).length > 1;
+  const used = new Set<string>();
+  return entries.map(({ ref, name }) => {
+    let label = shared(name) ? (ref.split(/[\\/]/).pop() ?? ref).replace(/\.(json|ts|mjs|js)$/, '') : name;
+    for (let i = 2; used.has(label); i++) label = `${name}#${i}`;
+    used.add(label);
+    return label;
+  });
+}
+
 /** Indices of points not dominated on (success ↑, cost ↓). */
 export function paretoFrontier(points: ReadonlyArray<{ name: string; success: number; cost: number }>): Set<string> {
   const front = new Set<string>();

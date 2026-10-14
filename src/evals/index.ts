@@ -66,7 +66,7 @@ export {
   type TaskCounts,
   type TrialLike,
 } from './stats.ts';
-export { compareHarnesses, compareResults, paretoFrontier, renderComparisonMarkdown, renderEvalSummary, type CompareHarnessesOptions, type ComparisonReport, type VariantRow } from './compare.ts';
+export { compareHarnesses, compareResults, paretoFrontier, renderComparisonMarkdown, renderEvalSummary, variantLabels, type CompareHarnessesOptions, type ComparisonReport, type VariantRow } from './compare.ts';
 export {
   MINIMAL,
   ablationFromResults,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
@@ -425,6 +425,11 @@ test('loadTaskDir / loadSuiteDir: Harbor-like layout with hidden tests and rewar
 
     const loaded = await loadSuiteDir(root);
     assert.deepEqual(loaded.tasks.map((t) => t.id), ['hello-task']);
+    // A suite of symlinked task directories loads the same tasks.
+    const linked = mkdtempSync(path.join(os.tmpdir(), 'hforge-harbor-links-'));
+    symlinkSync(dir, path.join(linked, 'hello'));
+    assert.deepEqual((await loadSuiteDir(linked)).tasks.map((t) => t.id), ['hello-task']);
+    rmSync(linked, { recursive: true, force: true });
 
     const visible: boolean[] = [];
     const res = await runEval({

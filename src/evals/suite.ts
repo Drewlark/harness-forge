@@ -273,7 +273,8 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
 export async function loadSuiteDir(dir: string, opts: LoadTaskDirOptions & { name?: string } = {}): Promise<EvalSuite> {
   const entries = await readdir(dir, { withFileTypes: true });
   const tasks: EvalTask[] = [];
-  for (const e of entries.filter((x) => x.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+  // Symlinked task directories count too; the instruction.md check below follows the link.
+  for (const e of entries.filter((x) => x.isDirectory() || x.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name))) {
     const sub = path.join(dir, e.name);
     if (await isFile(path.join(sub, 'instruction.md'))) tasks.push(await loadTaskDir(sub, opts));
   }
