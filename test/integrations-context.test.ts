@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFrontmatter, stringifyFrontmatter, asStringList } from '../src/integrations/frontmatter.ts';
+import { parseFrontmatter, parseYamlSubset, stringifyFrontmatter, asStringList } from '../src/integrations/frontmatter.ts';
 import { globToRegExp, jailPath, matchGlob } from '../src/integrations/util.ts';
 import { loadSkills, renderSkillListing, skillsPlugin } from '../src/integrations/skills.ts';
 import { expandImports, findProjectRoot, instructionsPlugin, loadInstructions, stripHtmlComments } from '../src/integrations/instructions.ts';
@@ -406,4 +406,36 @@ test('globToRegExp (integrations and tools): never throws on arbitrary patterns'
     assert.doesNotThrow(() => globToRegExp(p).test('a/b'), `integrations: ${p}`);
     assert.doesNotThrow(() => searchGlob(p).test('a/b'), `tools: ${p}`);
   }
+});
+
+test('frontmatter block scalars: YAML folding around more-indented lines, indentation indicators, empty blocks', () => {
+  const doc = (lines: string[]) => parseYamlSubset(lines) as Record<string, unknown>;
+  assert.deepEqual(doc(['a: >', '  one', '   two', '  three', 'b: after']), { a: 'one\n two\nthree\n', b: 'after' });
+  assert.equal(doc(['a: >', '  l1', '  l2', '   l3', '   l4', '  l5']).a, 'l1 l2\n l3\n l4\nl5\n');
+  assert.equal(doc(['a: >', '  one', '   two', '', '  three']).a, 'one\n two\n\nthree\n');
+  assert.equal(doc(['a: >', '  one', '', '   two', '  three']).a, 'one\n\n two\nthree\n');
+  assert.equal(doc(['a: >', '', '  x', '  y']).a, '\nx y\n', 'a leading blank line is kept');
+  assert.equal(doc(['a: >2', '    indented', '    more', 'b: 2']).a, '  indented\n  more\n');
+  assert.equal(doc(['a: >4-', '    indented', '    more']).a, 'indented more');
+  assert.equal(doc(['a: |-4', '    indented', '     more']).a, 'indented\n more');
+  assert.equal(doc(['a: |', 'b: 2']).a, '');
+  assert.equal(doc(['a: >', '', 'b: 2']).a, '');
+  // control
+  assert.equal(doc(['a: >', '  x', '', '', '  y']).a, 'x\n\ny\n');
+  assert.equal(doc(['a: |', '  x', '', '', '  y']).a, 'x\n\n\ny\n');
+  assert.equal(doc(['a: >+', '  x', '   y', '', '']).a, 'x\n y\n\n\n');
+});
+
+test('stringifyFrontmatter: nested lists and maps survive a round trip', () => {
+  const data = {
+    name: 'topic',
+    tags: ['a', 'b: c'],
+    meta: { author: 'x', sources: ['a.md', 'b.md'], nested: { deep: ['1', 2, true] } },
+    rows: [{ id: 1, label: 'one' }, { id: 2, label: 'two' }],
+    list: [],
+    map: {},
+  };
+  assert.deepEqual(parseFrontmatter(stringifyFrontmatter(data, 'BODY')).data, data);
+  // control: flat metadata is emitted exactly as before
+  assert.equal(stringifyFrontmatter({ name: 'n', tags: ['a'], meta: { k: 'v' } }, 'body\n'), '---\nname: n\ntags:\n  - a\nmeta:\n  k: v\n---\nbody\n');
 });
