@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BLUEPRINTS, getBlueprint } from '../src/compose/blueprints.ts';
+import { BLUEPRINTS, getBlueprint, verifyAssets } from '../src/compose/blueprints.ts';
 import { buildHarness } from '../src/compose/build.ts';
 import { listComponents } from '../src/compose/registry.ts';
 import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';
@@ -93,4 +93,21 @@ test('mergeSpec merges components by name and registry has documented components
   for (const c of listComponents()) {
     assert.ok(c.summary.length > 20 && c.whenToUse.length > 10, c.name);
   }
+});
+
+test('verify commands protect the files and globs they name', () => {
+  assert.deepEqual(verifyAssets(['node test.mjs']), ['test.mjs']);
+  assert.deepEqual(verifyAssets(["pytest tests/test_api.py -q && ./scripts/check.sh"]), ['tests/test_api.py', 'scripts/check.sh']);
+  assert.deepEqual(verifyAssets(["node --test 'spec/**/*.spec.js'"]), ['spec/**/*.spec.js']);
+  assert.deepEqual(verifyAssets(['npm test', 'tsc --noEmit', 'go test ./...', 'curl https://x.test/a.js', 'node /abs/run.js', 'FOO=1 make']), []);
+
+  const patterns = (name: string, params: Parameters<ReturnType<typeof getBlueprint>['build']>[0]) =>
+    getBlueprint(name).build(params).components.find((c) => c.use === 'autonomy/protected-paths')!.with!.patterns as string[];
+  for (const name of ['autonomous-coding', 'bugfix-repro', 'overnight-backlog']) {
+    const p = patterns(name, { verify: ['node test.mjs'] });
+    assert.ok(p.includes('test.mjs'), `${name} protects the verify script`);
+    assert.ok(p.includes('**/*.test.*'), `${name} keeps its default globs`);
+  }
+  // An explicit protect list still wins.
+  assert.deepEqual(patterns('autonomous-coding', { verify: ['node test.mjs'], protect: ['only/**'] }), ['only/**']);
 });
