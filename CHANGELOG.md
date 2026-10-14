@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- `htmlToMarkdown`: elements are dropped as hidden only for the `hidden` attribute, `aria-hidden="true"` or inline `display:none` (a class such as `overflow-hidden` no longer empties the page); blank lines inside `<pre>` are preserved; `<li><p>…</p></li>` renders as `- …`; tables get the GFM header separator row; `<!DOCTYPE>`/`<?xml?>` no longer leak when `<body>` is omitted.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
