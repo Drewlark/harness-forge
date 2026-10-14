@@ -74,7 +74,7 @@ export interface CommandGraderOptions extends GraderMeta {
   command: string;
   cwd?: string;
   timeoutMs?: number;
-  passWhen?: (r: { exitCode: number; stdout: string; stderr: string }) => boolean;
+  passWhen?: (r: { exitCode: number; stdout: string; stderr: string; timedOut?: boolean }) => boolean;
   score?: (r: { exitCode: number; stdout: string; stderr: string }) => number | undefined;
   hint?: string;
   /** Hidden files (e.g. tests) written into the environment right before the command runs. */

@@ -250,3 +250,14 @@ test('analyzeFailures over real eval trials builds a histogram', async () => {
   assert.ok(verdicts[1].error);
   assert.match(judge.requests[0].messages[0].content[0].type === 'text' ? judge.requests[0].messages[0].content[0].text : '', /reasoning_action_mismatch/);
 });
+
+test('classifyTrajectory: no_verification also fires when a run ends max_turns/budget_exceeded/aborted/stuck after an unchecked write', () => {
+  const modes = (t: AnalyzableTrial) => classifyTrajectory(t).map((l) => l.mode);
+  const wrote = toolEnd('write', { path: 'src/a.ts', content: 'x' }, 1);
+  for (const status of ['max_turns', 'budget_exceeded', 'aborted', 'stuck'] as const) {
+    assert.ok(modes({ pass: false, result: result(status), events: [wrote] }).includes('no_verification'), status);
+  }
+  // Controls: a check after the write, or no write at all, is not labelled.
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [wrote, toolEnd('bash', { command: 'npm test' }, 2)] }).includes('no_verification'));
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [toolEnd('read', { path: 'a.ts' }, 1)] }).includes('no_verification'));
+});
