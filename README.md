@@ -152,6 +152,12 @@ A blueprint is a starting spec for one kind of task. They fall into two groups, 
 
 `hforge recommend` maps a task description to a blueprint. When a task mixes research verbs with a request for code changes ("analyze the crash and fix it", "understand the parser and refactor it"), the code-changing blueprint wins, because a read-only harness cannot complete the task. The `--read-only` hint overrides this and the recommendation warns when it does. The recommendation is a first guess to check with `hforge describe`, not a verdict.
 
+## Validation
+
+- [`docs/VALIDATION.md`](docs/VALIDATION.md): what has been verified, and how, from scripted tests to unattended live runs.
+- [`docs/AUDIT.md`](docs/AUDIT.md): an adversarial audit in which reviewers had to prove each bug with a failing test before it was fixed. It found 70 bugs, including a sandbox escape and several ways to finish without passing verification.
+- [`docs/LOCAL-MODELS.md`](docs/LOCAL-MODELS.md): running harnesses on Ollama, LM Studio and llama.cpp, with numbers measured on an M6 Mac mini.
+
 ## Concepts
 
 | Concept | What it is |

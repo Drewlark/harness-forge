@@ -70,14 +70,14 @@ harness-forge is a toolkit for assembling **the agent harness a task needs**, fr
 ### The loop (`src/core/session.ts`)
 
 Per turn:
-1. Flush pending context (steers, hook context).
-2. Let the context strategy start a new epoch if needed.
-3. Build the request from the frozen prefix and the epoch transcript.
+1. Let the context strategy start a new epoch if needed. This also happens when less than a quarter of the window, at most 8k tokens, is left for the reply.
+2. Flush pending context (steers, hook context), so it lands in the new epoch rather than being summarized away.
+3. Build the request from the frozen prefix and the epoch transcript. Lower max output tokens to the room left in the window.
 4. Run the `model.request` hooks.
 5. Call the provider through the middleware chain.
 6. Account usage and cost.
 7. Run the `model.response` hooks.
-8. Append the assistant message.
+8. Append the assistant message, unless it is empty. If a stop was requested or the request overflowed, answer its tool calls with "not executed" results instead of running them.
 9. If there are tool calls:
    - validate input (schema, size guard)
    - run `tool.call` policy, then permission resolution
@@ -86,10 +86,25 @@ Per turn:
    - run `tool.result` hooks
    - append one user message: all results plus pending context
 10. If there are no tool calls:
-    - max-tokens continuation
+    - max-tokens continuation, with text accumulated across the chain
     - pending steers win
-    - structured-output check
+    - structured-output check, with a retry budget separate from stop attempts; when exhausted the run ends `error`
     - run `stop` hooks, where `block` feeds back and continues
+
+### What a status guarantees
+
+A status is a harness verdict, not the agent's opinion (invariant 4). With verification components configured:
+
+| Status | Guarantee | Enforced by |
+|---|---|---|
+| `completed` | Every configured verifier passed at stop time. If the workspace changed after the agent claimed completion, the verifiers were run again | stop gate, goal tracker; a budget wrap-up verifies once and never ends `completed` while checks fail |
+| `unverified` | The agent kept stopping with failing checks until the gate's block budget ran out | stop gate (`maxBlocks`) |
+| `budget_exceeded` | A cost, turn, token or time limit ended the run. If verification ran at wrap-up, it failed | budget governor, stop gate, goal tracker |
+| `blocked` / `impossible` | The agent claimed it could not proceed, with a reason the harness recorded. The claim is not verified, so treat it as a request for a human | goal tracker, denial escalation |
+| `stuck` | The stuck detector escalated past its recovery ladder | stuck detector |
+| `aborted` / `error` | The harness lost control: an abort, a trial timeout or a crash. Graders may still pass the workspace, and eval reports list these trials as unfinished | session, eval runner (`requireFinished`) |
+
+Per-session plugin state (gate block counts, stuck counters, nudges, loop-judge schedules, denial counters, checkpoint state) is keyed by session. One plugin instance can therefore serve many outer-loop episodes or subagents without carrying state between them.
 
 ## Component layers
 
