@@ -187,3 +187,26 @@ test('command hooks: tool input translation helpers', () => {
   assert.deepEqual(fromClaudeToolInput('edit', { path: 'a' }, { path: 'a', file_path: 'b', old_string: 'x' }), { path: 'b', old_string: 'x' });
   assert.deepEqual(fromClaudeToolInput('bash', { command: 'ls' }, { command: 'ls -la', timeout: 1000 }), { command: 'ls -la', timeout_ms: 1000 });
 });
+
+test('command hooks: empty or absent Claude settings mean "no hooks"; the component needs settings and says so', async () => {
+  for (const v of [undefined, null, '', '   ', 'null', '[1]', []] as unknown[]) assert.deepEqual(loadClaudeSettingsHooks(v as never), [], JSON.stringify(v));
+  assert.throws(() => loadClaudeSettingsHooks('{ not json'), SyntaxError);
+  const { buildHarness } = await import('../src/compose/build.ts');
+  const build = (withOpts?: Record<string, unknown>) =>
+    buildHarness(
+      {
+        name: 'claude-hooks-probe',
+        model: { provider: 'scripted', model: 'scripted' },
+        environment: { kind: 'memory' },
+        tools: { preset: 'none' },
+        components: [withOpts ? { use: 'guardrails/claude-hooks', with: withOpts } : { use: 'guardrails/claude-hooks' }],
+      } as never,
+      { task: 't', provider: new ScriptedProvider([]), env: new MemoryEnvironment() },
+    );
+  await assert.rejects(build(), /guardrails\/claude-hooks: the `settings` option is required/);
+  // control: settings given as an object or a file path still load
+  const settings = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'true' }] }] } };
+  const file = path.join(dir, 'claude-settings.json');
+  writeFileSync(file, JSON.stringify(settings));
+  for (const opt of [settings, file]) assert.ok((await build({ settings: opt })).config.hooks?.some((h) => h.name?.startsWith('claude-settings:')));
+});
