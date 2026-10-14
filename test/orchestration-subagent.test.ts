@@ -246,3 +246,29 @@ test('subagent: invalid structured output is reported as an error, concurrency i
   release();
   assert.equal(sem.inUse, 0);
 });
+
+test('subagent effort: definition default, per-call choice from the task tool, maxEffort cap', async () => {
+  const { resolveSubagentEffort } = await import('../src/orchestration/subagent.ts');
+  assert.equal(resolveSubagentEffort({}), undefined, 'unset: provider default, not inherited');
+  assert.equal(resolveSubagentEffort({ effort: 'low' }), 'low');
+  assert.equal(resolveSubagentEffort({ config: { reasoning: { effort: 'medium' } } }), 'medium');
+  assert.equal(resolveSubagentEffort({ effort: 'low' }, 'high'), 'high', 'per-call choice wins');
+  assert.equal(resolveSubagentEffort({ effort: 'low', maxEffort: 'medium' }, 'max'), 'medium', 'capped');
+
+  const env = new MemoryEnvironment();
+  const childEfforts: unknown[] = [];
+  const child = new ScriptedProvider([(req) => (childEfforts.push(req.reasoning?.effort), { text: 'done' })], { onExhausted: 'repeat-last' });
+  const def: SubagentDefinition = { name: 'searcher', description: 'Finds things', system: 'You search.', tools: fsTools(), readOnly: true, provider: child, effort: 'low', maxEffort: 'medium' };
+  const tool = subagentTool([def], { chooseEffort: true });
+  assert.deepEqual((tool.inputSchema as any).properties.effort.enum, ['low', 'medium', 'high']);
+  assert.equal((subagentTool([def]).inputSchema as any).properties.effort, undefined, 'not offered unless enabled');
+  const starts: any[] = [];
+  const parent = new ScriptedProvider([
+    { toolCalls: [{ name: 'task', input: { task: 'find a', effort: 'high' } }] },
+    { toolCalls: [{ name: 'task', input: { task: 'find b' } }] },
+    { text: 'ok' },
+  ]);
+  await runAgent({ name: 'lead', provider: parent, model: 'm', env, tools: [tool], sinks: [(e) => e.type === 'custom' && (e as any).name === 'subagent.start' && starts.push((e as any).data)] }, 'go');
+  assert.deepEqual(childEfforts, ['medium', 'low'], 'high requested → capped to medium; omitted → definition default');
+  assert.deepEqual(starts.map((e) => e.effort), ['medium', 'low']);
+});
