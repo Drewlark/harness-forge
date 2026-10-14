@@ -9,3 +9,4 @@ STEER.md
 dist/
 coverage/
 *.tsbuildinfo
+!examples/**/*.log
