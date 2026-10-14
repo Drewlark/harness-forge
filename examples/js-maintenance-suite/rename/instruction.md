@@ -1,0 +1,1 @@
+Rename the function `fetchUserData` to `loadUser` everywhere under `src/`, including its export, every import and every call site, and the public re-export in `src/index.mjs`. Do not keep an alias or wrapper under the old name, and do not change behaviour. The tests in `test/` already use the new name; `bash check.sh` runs them.

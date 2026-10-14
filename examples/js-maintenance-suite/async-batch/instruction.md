@@ -1,0 +1,3 @@
+`processAll(items, worker)` in `batch.mjs` should call the async `worker` on every item and resolve to the results **in input order**. Right now it resolves too early, with missing results.
+
+Fix it, and add an optional third argument `limit`: the maximum number of `worker` calls in flight at once. It defaults to no limit; when given it must be an integer >= 1, otherwise throw a `RangeError` synchronously. Keep that many workers busy whenever there is work left, so don't process in fixed batches. If any worker rejects, `processAll` rejects with that error. `bash check.sh` runs the existing tests.

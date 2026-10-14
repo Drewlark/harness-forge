@@ -1,0 +1,5 @@
+[agent]
+timeout_sec = 1800
+
+[verifier]
+timeout_sec = 120

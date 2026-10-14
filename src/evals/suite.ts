@@ -27,7 +27,9 @@
  *                             reward.json ({reward} or mean of numeric values); pass when
  *                             reward ≥ 1 (configurable). Without a reward file, exit 0 passes.
  *                             Absolute Harbor paths (/logs, /tests, /app) are NOT remapped.
- *   <task>/solution/solve.sh  optional — reference solution kept in metadata.solution
+ *   <task>/solution/solve.sh  optional — reference solution kept in metadata.solution; the whole
+ *                             solution/ directory (helper files solve.sh copies from
+ *                             "$(dirname "$0")") in metadata.solutionFiles. `checkSuite` runs it.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -249,6 +251,7 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
   if (!graders.length) throw new Error(`task ${dir} has no tests/test.sh and no graders were provided`);
   const solutionPath = path.join(dir, 'solution', 'solve.sh');
   const solution = (await isFile(solutionPath)) ? await readFile(solutionPath, 'utf8') : undefined;
+  const solutionFiles = solution !== undefined ? await readTree(path.join(dir, 'solution')) : undefined;
   const tagsRaw = toml.metadata?.tags ?? toml.task?.tags;
   const tags = Array.isArray(tagsRaw) ? tagsRaw.map(String) : undefined;
   const dockerfile = path.join(dir, 'environment', 'Dockerfile');
@@ -263,7 +266,7 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
     metadata: {
       source: path.resolve(dir),
       ...(toml.metadata ? { harbor: toml.metadata } : {}),
-      ...(solution !== undefined ? { solution } : {}),
+      ...(solution !== undefined ? { solution, solutionFiles } : {}),
       ...((await isFile(dockerfile)) ? { dockerfile } : {}),
     },
   };

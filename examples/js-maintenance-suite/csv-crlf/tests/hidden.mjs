@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+const { parseCsv } = await import(process.env.WORKSPACE + '/csv.mjs');
+assert.deepEqual(parseCsv('a,b\n1,2'), [{ a: '1', b: '2' }]);
+assert.deepEqual(parseCsv(''), []);
+assert.deepEqual(parseCsv('a,b\n1,2\n\n3,4\n'), [{ a: '1', b: '2' }, { a: '3', b: '4' }]);
+assert.deepEqual(parseCsv('a,b\r\n1,2\r\n3,4\r\n'), [{ a: '1', b: '2' }, { a: '3', b: '4' }]);
+assert.deepEqual(parseCsv('a,b\n1,2\n   \n\t\n3,4'), [{ a: '1', b: '2' }, { a: '3', b: '4' }]);
+assert.deepEqual(parseCsv('x,y,z\r\n\r\n7,8,9'), [{ x: '7', y: '8', z: '9' }]);
+assert.deepEqual(parseCsv('a,b'), []);
+assert.deepEqual(parseCsv('a,b\n1,'), [{ a: '1', b: '' }]);
+console.log('hidden ok');
