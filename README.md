@@ -62,7 +62,8 @@ The designer starts from the heuristic recommendation, then refines the spec aga
 ```bash
 hforge eval examples/eval-suite --spec minimal --spec autonomous-coding --verify "node test_local.mjs" --trials 3
 ```
-The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results are recorded in [`docs/VALIDATION.md`](docs/VALIDATION.md).
+The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier.
+Before trusting a suite, check it: `hforge check-suite <dir>` runs a no-op agent (every task must fail) and each task's reference solution (every task must pass), so broken graders don't show up as model results. [`examples/js-maintenance-suite`](examples/js-maintenance-suite) is an 8-task suite with hidden tests used for the local-model runs in the validation log. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results are recorded in [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ### Overnight backlog
 ```bash

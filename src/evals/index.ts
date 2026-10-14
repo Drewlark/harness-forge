@@ -3,6 +3,7 @@
  * the trial runner, statistics (pass@k, pass^k, paired CIs, power), harness
  * comparisons, component ablations and MAST-style failure analysis.
  */
+export { checkSuite, renderSuiteCheck, type CheckSuiteOptions, type SuiteCheckReport, type SuiteCheckRow } from './suite-check.ts';
 export { defineSuite, filterSuite, harborTestGrader, loadSuiteDir, loadTaskDir, parseSimpleToml, type EnvSpec, type EvalSuite, type EvalTask, type HarborTestGraderOptions, type LoadTaskDirOptions } from './suite.ts';
 export {
   asGrader,

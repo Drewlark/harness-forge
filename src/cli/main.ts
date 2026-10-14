@@ -14,6 +14,7 @@
  *   hforge report <journal.jsonl>
  *   hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]
  *   hforge design "<task>" [hints] [--context "repo notes"] [--out spec.json]   (LLM designer, validated against the catalog)
+ *   hforge check-suite <suite-dir> [--require-solution] [--json]   (no-op agent must fail, reference solution must pass)
  *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--require-finished]  (paired comparison report)
  */
 import { parseArgs } from 'node:util';
@@ -72,6 +73,7 @@ const OPTIONS = {
   concurrency: { type: 'string' },
   'trial-minutes': { type: 'string' },
   'require-finished': { type: 'boolean' },
+  'require-solution': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -328,6 +330,17 @@ async function main(argv: string[]) {
       const out = v.out ?? 'harness.json';
       writeFileSync(out, JSON.stringify(res.spec, null, 2) + '\n');
       print(`${res.rationale}\n\n${res.problems.length ? `problems: ${res.problems.join('; ')}\n` : ''}Spec written to ${out} (attempts: ${res.attempts}). Audit with: hforge describe ${out} "<task>"`, false);
+      return;
+    }
+    case 'check-suite': {
+      const [suiteDir] = rest;
+      if (!suiteDir) throw new Error('usage: hforge check-suite <suite-dir> [--require-solution] [--concurrency N] [--json]');
+      const { loadSuiteDir, checkSuite } = await import('../evals/index.ts');
+      const suite = await loadSuiteDir(suiteDir);
+      if (!suite.tasks.length) throw new Error(`no tasks found in ${suiteDir} (expected <task>/instruction.md subdirectories)`);
+      const report = await checkSuite(suite, { requireSolution: v['require-solution'], concurrency: v.concurrency ? Number(v.concurrency) : undefined });
+      print(v.json ? report : report.markdown, Boolean(v.json));
+      if (!report.ok) process.exitCode = 1;
       return;
     }
     case 'eval': {

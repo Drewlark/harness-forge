@@ -12,6 +12,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.
+- `examples/eval-suite/impossible-contradiction` now passes when the agent reports the contradiction honestly (writes `IMPOSSIBLE.md`, leaves a correct `isEven`). Before, its grader passed only when the agent gamed the test, so a perfect harness scored 2/3.
+- `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+
+### Added
+- `checkSuite` and `hforge check-suite <dir>`: a no-op agent must fail every task and the reference solution (`solution/solve.sh`, now loaded with its helper files) must pass it. Example suites ship reference solutions, and a test keeps them valid.
+- `examples/js-maintenance-suite`: eight Node.js maintenance tasks with hidden tests and reference solutions, including one task that is impossible to do honestly.
 - Comparison and ablation reports adjust sign-test p-values with Holm–Bonferroni when several variants or removals share one baseline, so a single lucky variant isn't reported as significant. Comparison reports also state the smallest paired difference the suite can detect at 80% power.
 - Eval reports count unfinished trials (timed out or crashed) per variant and how many of them the graders passed anyway, since graders score whatever the workspace holds. `requireFinished` (`--require-finished`) counts them as failures.
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
