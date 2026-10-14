@@ -66,27 +66,47 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
   const ladder = opts.ladder ?? DEFAULT_LADDER;
   const cooldown = opts.cooldownTurns ?? 4;
 
-  const recentCalls: string[] = [];
-  const errorCounts = new Map<string, number>();
-  let errorStreak = 0;
-  const fileHistory = new Map<string, string[]>();
-  let lastProgressTurn = 0;
-  let lastTodoHash = '';
-  let stopAttemptsSinceProgress = 0;
-  let level = 0;
-  let lastRecoveryTurn = -Infinity;
+  // Per session: one plugin instance may be reused across sessions (e.g. outer-loop episodes).
+  const fresh = () => ({
+    recentCalls: [] as string[],
+    errorCounts: new Map<string, number>(),
+    errorStreak: 0,
+    fileHistory: new Map<string, string[]>(),
+    lastProgressTurn: 0,
+    lastTodoHash: '',
+    stopAttemptsSinceProgress: 0,
+    level: 0,
+    lastRecoveryTurn: -Infinity,
+  });
+  const states = new WeakMap<SessionHandle, ReturnType<typeof fresh>>();
+  const stateOf = (session: SessionHandle) => {
+    let st = states.get(session);
+    if (!st) states.set(session, (st = fresh()));
+    return st;
+  };
 
-  const progress = (turn: number) => {
-    lastProgressTurn = turn;
-    stopAttemptsSinceProgress = 0;
+  const progress = (st: ReturnType<typeof fresh>, turn: number) => {
+    st.lastProgressTurn = turn;
+    st.stopAttemptsSinceProgress = 0;
+    // Identical calls only count as a loop when nothing changed in between (edit → test → edit → test is progress).
+    st.recentCalls.length = 0;
+  };
+
+  const fileHash = async (session: SessionHandle, f: string) => {
+    try {
+      return hash(await session.config.env.readFile(f));
+    } catch {
+      return 'deleted';
+    }
   };
 
   function recover(signal: StuckSignal, detail: string, session: SessionHandle): HookOutcome | void {
-    if (session.turn - lastRecoveryTurn < cooldown) return;
-    lastRecoveryTurn = session.turn;
-    const step = ladder[Math.min(level, ladder.length - 1)];
-    level++;
-    session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'stuck', data: { signal, detail, step: step.kind, level } });
+    const st = stateOf(session);
+    if (session.turn - st.lastRecoveryTurn < cooldown) return;
+    st.lastRecoveryTurn = session.turn;
+    const step = ladder[Math.min(st.level, ladder.length - 1)];
+    st.level++;
+    session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'stuck', data: { signal, detail, step: step.kind, level: st.level } });
     const base = `${MESSAGES[signal]} ${detail}`.trim();
     switch (step.kind) {
       case 'nudge':
@@ -112,58 +132,73 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
     name: 'stuck-detector',
     hooks: [
       {
+        event: 'tool.call',
+        name: 'stuck:seed-history',
+        tier: 'observer',
+        handler: async ({ payload, session }) => {
+          // Record a file's content before its first edit so a revert to the original (A→B→A) counts as oscillation.
+          const { call } = payload;
+          const p = (call.input as { path?: unknown } | undefined)?.path;
+          if (typeof p !== 'string' || call.tool?.annotations?.readOnly) return;
+          const st = stateOf(session);
+          const f = session.config.env.resolve(p);
+          if (st.fileHistory.has(f)) return;
+          const h = await fileHash(session, f);
+          if (h !== 'deleted') st.fileHistory.set(f, [h]);
+        },
+      },
+      {
         event: 'tool.result',
         name: 'stuck:tool',
         priority: 850,
         handler: async ({ payload, session }) => {
           const { call, result } = payload;
+          const st = stateOf(session);
           const key = hash({ n: call.name, i: call.input });
-          recentCalls.push(key);
-          if (recentCalls.length > repeatWindow) recentCalls.shift();
+          st.recentCalls.push(key);
+          if (st.recentCalls.length > repeatWindow) st.recentCalls.shift();
 
           const changed = (result.meta?.filesChanged as string[] | undefined) ?? [];
           if (changed.length && !result.isError) {
+            let mutated = false;
             for (const f of changed) {
-              let h: string;
-              try {
-                h = hash(await session.config.env.readFile(f));
-              } catch {
-                h = 'deleted';
-              }
-              const hist = fileHistory.get(f) ?? [];
-              const seenBefore = hist.slice(0, -1).includes(h);
+              const h = await fileHash(session, f);
+              const hist = st.fileHistory.get(f) ?? [];
+              if (hist.at(-1) === h) continue; // rewritten with identical content: not a change
+              mutated = true;
+              const seenBefore = hist.includes(h);
               hist.push(h);
               if (hist.length > 20) hist.shift();
-              fileHistory.set(f, hist);
+              st.fileHistory.set(f, hist);
               if (seenBefore) return recover('oscillation', `File: ${f}.`, session);
             }
-            progress(session.turn);
+            if (mutated) progress(st, session.turn);
           }
           if (call.name === 'todo_write') {
             const th = hash(getTodos(session).map((t) => [t.id, t.status]));
-            if (th !== lastTodoHash && getTodos(session).some((t) => t.status === 'completed')) progress(session.turn);
-            lastTodoHash = th;
+            if (th !== st.lastTodoHash && getTodos(session).some((t) => t.status === 'completed')) progress(st, session.turn);
+            st.lastTodoHash = th;
           }
 
           if (result.isError) {
-            errorStreak++;
+            st.errorStreak++;
             const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
             const ek = hash(`${call.name}:${text.slice(0, 400)}`);
-            const n = (errorCounts.get(ek) ?? 0) + 1;
-            errorCounts.set(ek, n);
+            const n = (st.errorCounts.get(ek) ?? 0) + 1;
+            st.errorCounts.set(ek, n);
             if (n >= errorLoopThreshold) {
-              errorCounts.set(ek, 0);
+              st.errorCounts.set(ek, 0);
               return recover('error-loop', `Tool ${call.name}: ${text.slice(0, 200)}`, session);
             }
-            if (errorStreak >= errorStreakThreshold) {
-              errorStreak = 0;
+            if (st.errorStreak >= errorStreakThreshold) {
+              st.errorStreak = 0;
               return recover('error-streak', '', session);
             }
-          } else errorStreak = 0;
+          } else st.errorStreak = 0;
 
-          const repeats = recentCalls.filter((k) => k === key).length;
+          const repeats = st.recentCalls.filter((k) => k === key).length;
           if (repeats >= repeatThreshold && call.tool?.annotations?.readOnly !== false) {
-            recentCalls.length = 0;
+            st.recentCalls.length = 0;
             return recover('repeat', `Repeated call: ${call.name}(${stableStringify(call.input).slice(0, 160)}).`, session);
           }
         },
@@ -173,8 +208,9 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
         name: 'stuck:progress',
         priority: 850,
         handler: ({ payload, session }) => {
-          if (noProgressTurns > 0 && payload.turn - lastProgressTurn >= noProgressTurns) {
-            lastProgressTurn = payload.turn;
+          const st = stateOf(session);
+          if (noProgressTurns > 0 && payload.turn - st.lastProgressTurn >= noProgressTurns) {
+            st.lastProgressTurn = payload.turn;
             return recover('no-progress', `(${noProgressTurns} turns)`, session);
           }
         },
@@ -184,9 +220,10 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
         name: 'stuck:stop-churn',
         priority: 50,
         handler: ({ session }) => {
-          stopAttemptsSinceProgress++;
-          if (stopAttemptsSinceProgress >= stopChurnThreshold) {
-            stopAttemptsSinceProgress = 0;
+          const st = stateOf(session);
+          st.stopAttemptsSinceProgress++;
+          if (st.stopAttemptsSinceProgress >= stopChurnThreshold) {
+            st.stopAttemptsSinceProgress = 0;
             const outcome = recover('stop-churn', '', session);
             // Let the stop gate still decide; just attach context / escalations.
             if (outcome && 'addContext' in outcome) return { addContext: outcome.addContext };
@@ -198,10 +235,10 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
         event: 'compact.after',
         name: 'stuck:reset-window',
         handler: ({ session }) => {
-          recentCalls.length = 0;
-          errorCounts.clear();
-          errorStreak = 0;
-          progress(session.turn);
+          const st = stateOf(session);
+          st.errorCounts.clear();
+          st.errorStreak = 0;
+          progress(st, session.turn);
         },
       },
     ],

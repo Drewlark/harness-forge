@@ -8,7 +8,7 @@
  * evidenceNudge: when the final message claims success with hedged language
  * and no verification evidence in recent turns, ask it to verify first.
  */
-import type { HarnessPlugin, Message } from '../core/types.ts';
+import type { HarnessPlugin, Message, SessionHandle } from '../core/types.ts';
 import { textOf } from '../core/util.ts';
 
 const QUESTION_PATTERNS = [
@@ -43,7 +43,8 @@ export interface AutoContinueOptions {
 
 export function autoContinue(opts: AutoContinueOptions = {}): HarnessPlugin {
   const max = opts.maxNudges ?? 5;
-  let nudges = 0;
+  // Per session: one plugin instance may be reused across sessions (e.g. outer-loop episodes).
+  const nudges = new WeakMap<SessionHandle, number>();
   const decisions = opts.decisionsFile ?? 'DECISIONS.md';
   return {
     name: 'auto-continue',
@@ -64,13 +65,14 @@ export function autoContinue(opts: AutoContinueOptions = {}): HarnessPlugin {
         name: 'auto-continue',
         priority: 100,
         handler: ({ payload, session }) => {
-          if (nudges >= max) return;
+          const n = nudges.get(session) ?? 0;
+          if (n >= max) return;
           // The goal tracker already resolved the run (verified complete / blocked / impossible): let it close.
           const goal = session.state.get('goal.state') as { status?: string } | undefined;
           if (goal && goal.status !== 'active') return;
           const text = payload.finalText;
           if (looksLikeHandBack(text)) {
-            nudges++;
+            nudges.set(session, n + 1);
             return {
               decision: 'block',
               reason:
@@ -79,7 +81,7 @@ export function autoContinue(opts: AutoContinueOptions = {}): HarnessPlugin {
             };
           }
           if ((opts.requireEvidence ?? true) && looksUnverified(text)) {
-            nudges++;
+            nudges.set(session, n + 1);
             return { decision: 'block', reason: 'Your summary suggests the result has not been verified. Run the relevant checks (tests, build, or a direct reproduction) and confirm the outcome before finishing.' };
           }
         },
@@ -90,7 +92,7 @@ export function autoContinue(opts: AutoContinueOptions = {}): HarnessPlugin {
 
 /** Detects when the model ends a turn with no tool calls and no real content (empty or filler). */
 export function emptyTurnGuard(opts: { maxNudges?: number } = {}): HarnessPlugin {
-  let n = 0;
+  const nudges = new WeakMap<SessionHandle, number>();
   return {
     name: 'empty-turn-guard',
     hooks: [
@@ -98,10 +100,11 @@ export function emptyTurnGuard(opts: { maxNudges?: number } = {}): HarnessPlugin
         event: 'stop',
         name: 'empty-turn-guard',
         priority: 90,
-        handler: ({ payload }) => {
+        handler: ({ payload, session }) => {
+          const n = nudges.get(session) ?? 0;
           if (n >= (opts.maxNudges ?? 3)) return;
           if (payload.finalText.trim().length < 5) {
-            n++;
+            nudges.set(session, n + 1);
             return { decision: 'block', reason: 'Your last response was empty. Continue the task, or if it is complete, give a final summary.' };
           }
         },
