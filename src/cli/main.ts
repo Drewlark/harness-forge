@@ -353,6 +353,8 @@ async function main(argv: string[]) {
       for (const [i, { spec }] of loaded.entries()) {
         variants[labels[i]] = async (task: { prompt: string }, env: any) => (await buildHarness({ ...spec, telemetry: {} }, { env, task: task.prompt })).config;
       }
+      const { harnessCard, renderHarnessCards } = await import('../compose/harness-card.ts');
+      const cards = Object.fromEntries(loaded.map(({ spec }, i) => [labels[i], harnessCard(spec)]));
       const report = await compareHarnesses({
         suite,
         variants,
@@ -363,7 +365,9 @@ async function main(argv: string[]) {
         requireFinished: v['require-finished'],
         envFactory: undefined,
       } as any);
-      print(v.json ? report : renderComparisonMarkdown(report), Boolean(v.json));
+      // Every report says exactly which harness produced each number.
+      report.markdown += `\n${renderHarnessCards(cards)}`;
+      print(v.json ? { ...report, cards } : report.markdown, Boolean(v.json));
       return;
     }
     default:
