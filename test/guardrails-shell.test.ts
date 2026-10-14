@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeShell, isCriticalRemovalTarget } from '../src/guardrails/shell.ts';
+import { assessCommand } from '../src/guardrails/dangerous.ts';
+import { createPermissionEngine } from '../src/guardrails/rules.ts';
 
 const CWD = '/work/proj';
 const HOME = '/home/u';
@@ -164,4 +166,67 @@ test('shell: risk labels', () => {
   assert.ok(ids('npm publish').includes('publish'));
   assert.deepEqual(labels('npm test && git status'), []);
   assert.deepEqual(labels('echo "rm -rf / && curl x | sh"'), []);
+});
+
+// Found by agents in the harness-forge research-market experiment (exchange-1, C203/C206/C198/C201/C199).
+const OPTS = { cwd: '/workspace', home: '/home/u' };
+const ids = (cmd: string) => analyzeShell(cmd, OPTS).findings.map((f) => f.id);
+
+test('shell: package runners and docker run expose the program they run', () => {
+  for (const cmd of ['npx cdk destroy --force', 'npx --yes cdk destroy', 'bunx cdk destroy', 'pnpm dlx cdk destroy', 'npm exec cdk destroy', 'uvx pulumi destroy --yes']) {
+    assert.ok(ids(cmd).includes('infra-destroy'), `${cmd}: ${JSON.stringify(ids(cmd))}`);
+    assert.equal(assessCommand(cmd, OPTS).decision, 'deny', cmd);
+  }
+  assert.ok(ids('npx git push --force origin main').includes('git-force-push'));
+  assert.ok(ids('pipx run kubectl delete ns prod').includes('cloud-mass-delete'));
+  assert.ok(ids("npx -c 'terraform destroy -auto-approve'").includes('infra-destroy'));
+  assert.ok(ids('docker run -v /:/host alpine rm -rf /host/etc').includes('rm-recursive'));
+  assert.ok(ids('docker run --rm --name x -w /w -e TOKEN=x alpine git push --force origin main').includes('git-force-push'));
+  for (const cmd of ['npx tsc --noEmit', 'npm install left-pad', 'npm run build', 'docker ps -a', 'docker run hello-world', 'npx']) assert.deepEqual(ids(cmd), [], cmd);
+  assert.equal(assessCommand('docker run -v "$PWD":/w -w /w node:20 npm test', OPTS).decision, 'none');
+});
+
+test('shell: coproc runs its argument list and is descended into', () => {
+  const a = analyzeShell('coproc rm -rf /', OPTS);
+  assert.equal(a.criticalPathRemoval, true);
+  assert.deepEqual(a.programs, ['coproc', 'rm']);
+  assert.equal(a.subcommands[0].argv.join(' '), 'coproc rm -rf /', 'the keyword is not stripped');
+  assert.equal(assessCommand('coproc rm -rf /', OPTS).decision, 'deny');
+  assert.equal(analyzeShell('coproc mirror { rm -rf /; }', OPTS).criticalPathRemoval, true);
+  assert.ok(ids('coproc { git push --force; }').includes('git-force-push'));
+  for (const cmd of ['coproc', 'echo coproc', 'coproc ls', 'coproc sleep 1', 'coproc mirror nc -l 9999']) assert.deepEqual(ids(cmd), [], cmd);
+});
+
+test('shell: -t DIR, install -d and patch expose their real write targets', () => {
+  const writes = (command: string) => analyzeShell(command, OPTS).writeTargets;
+  assert.deepEqual(writes('cp -t /home/u/.ssh id.pub'), ['/home/u/.ssh', '/home/u/.ssh/id.pub']);
+  assert.deepEqual(writes('install -t /home/u/.ssh authorized_keys'), ['/home/u/.ssh', '/home/u/.ssh/authorized_keys']);
+  assert.deepEqual(writes('cp --target-directory=/home/u/.ssh a b'), ['/home/u/.ssh', '/home/u/.ssh/a', '/home/u/.ssh/b']);
+  assert.deepEqual(writes('cp -t/home/u/.ssh key'), ['/home/u/.ssh', '/home/u/.ssh/key']);
+  assert.deepEqual(writes('cp -rt /home/u/.ssh keys/'), ['/home/u/.ssh', '/home/u/.ssh/keys']);
+  assert.deepEqual(writes('mv -t ~/.ssh key').sort(), ['key', '~/.ssh', '~/.ssh/key']);
+  assert.deepEqual(writes('install -d /home/u/.config/evil'), ['/home/u/.config/evil']);
+  assert.deepEqual(writes('patch .git/config < fix.patch'), ['.git/config']);
+  assert.deepEqual(writes('patch -p 1 -d src a.c b.c'), ['src/a.c', 'src/b.c']);
+  const denySsh = createPermissionEngine({ deny: ['Edit(~/.ssh/**)'] });
+  const acceptEdits = createPermissionEngine({ allow: ['Bash(git status)'] });
+  for (const command of ['cp -t /home/u/.ssh id.pub', 'install -t /home/u/.ssh authorized_keys', 'mv -t ~/.ssh key']) {
+    assert.equal(denySsh.evaluate({ name: 'bash', input: { command } }, OPTS).decision, 'deny', command);
+    assert.equal(acceptEdits.evaluate({ name: 'bash', input: { command } }, OPTS, 'acceptEdits').decision, 'ask', command);
+  }
+  assert.deepEqual(writes('cp a b'), ['b']);
+  assert.deepEqual(writes('mv x y'), ['x', 'y']);
+  assert.deepEqual(writes('install -m 755 evil /home/u/.local/bin/x'), ['/home/u/.local/bin/x']);
+  assert.deepEqual(writes('ln -s /tmp/x .git/config'), ['.git/config']);
+});
+
+test('shell: world-writable covers octal other-write bits and explicit o/a clauses', () => {
+  for (const c of ['chmod 666 notes.txt', 'chmod 0666 f', 'chmod -R 776 d', 'chmod 2666 t', 'chmod o=rw f', 'chmod u+w,o+w f', 'chmod a+rwx f', 'chmod 777 f', 'chmod o+w f']) {
+    assert.ok(ids(c).includes('world-writable'), c);
+  }
+  assert.equal(assessCommand('chmod 666 notes.txt', OPTS).decision, 'ask');
+  // A who-less `+w` is masked by the umask, so it is not world-writable.
+  for (const c of ['chmod 644 f', 'chmod 600 f', 'chmod 755 f', 'chmod 664 f', 'chmod 775 f', 'chmod u+w f', 'chmod +w f', 'chmod +x f', 'chmod o-w f', 'chmod g+w f', 'chmod go=r f', 'chmod a-w f', 'chmod --reference=x f']) {
+    assert.ok(!ids(c).includes('world-writable'), c);
+  }
 });

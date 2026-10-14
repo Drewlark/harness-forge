@@ -34,6 +34,45 @@ function operands(argv: string[], from = 1): string[] {
   return out;
 }
 
+/**
+ * Operands of `cp`/`mv`/`install`/`ln` with GNU's target-directory option consumed: `-t DIR`,
+ * `--target-directory DIR`, `--target-directory=DIR`, `-tDIR`. Plain `operands()` would report
+ * the sources as the destination and never mention DIR.
+ */
+function copyOperands(argv: string[]): { dir: string | null; ops: string[] } {
+  let dir: string | null = null;
+  const ops: string[] = [];
+  let options = true;
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (options && a === '--') options = false;
+    else if (options && a.startsWith('-') && a !== '-') {
+      if (a === '--target-directory') dir = argv[++i] ?? null;
+      else if (a.startsWith('--target-directory=')) dir = a.slice('--target-directory='.length);
+      else if (/^-[^-]/.test(a) && a.includes('t')) dir = a.slice(a.indexOf('t') + 1) || (argv[++i] ?? null); // -t DIR, -tDIR, -rt DIR
+    } else ops.push(a);
+  }
+  return { dir, ops };
+}
+
+/** `DIR/<name>` for each source operand of a `-t DIR` copy/move. */
+function under(dir: string, sources: string[]): string[] {
+  return sources.map((s) => path.join(dir, basename(s.replace(/\/+$/, '')) || '.'));
+}
+
+/**
+ * Does a chmod mode grant write to *other*? Octal: the last digit is the other clause (`666`,
+ * `0777`, `2776`). Symbolic: any `+`/`=` clause naming `o` or `a` with `w` (`o=rw`, `a+rwx`,
+ * `u+w,o+w`). A who-less `+w` is masked by the umask (GNU/POSIX), so it is not counted.
+ */
+export function isWorldWritableMode(arg: string): boolean {
+  if (/^[0-7]{3,4}$/.test(arg)) return /[2367]$/.test(arg);
+  return arg.split(',').some((clause) => {
+    const m = /^([ugoa]*)((?:[-+=][rwxXst]*)+)$/.exec(clause);
+    return !!m && /[oa]/.test(m[1]) && /[+=][rwxXst]*w/.test(m[2]);
+  });
+}
+
 /** Git subcommand after global options (-C, -c, --git-dir …). */
 export function gitParts(argv: string[]): { sub: string; args: string[]; configs: string[] } {
   const configs: string[] = [];
@@ -61,17 +100,43 @@ export function writeTargetsOf(sub: SimpleCommand): string[] {
     case 'touch':
     case 'mkdir':
     case 'tee':
-    case 'mv':
       t.push(...ops);
       break;
+    case 'mv': {
+      const { dir, ops: src } = copyOperands(argv);
+      if (dir) t.push(dir, ...src, ...under(dir, src));
+      else t.push(...ops);
+      break;
+    }
     case 'truncate':
       t.push(...operands(argv.filter((a, i) => !(argv[i - 1] === '-s' || a === '-s'))));
       break;
     case 'cp':
     case 'install':
-    case 'ln':
-      if (ops.length > 1) t.push(ops[ops.length - 1]);
+    case 'ln': {
+      const { dir, ops: src } = copyOperands(argv);
+      if (dir) t.push(dir, ...under(dir, src));
+      else if (p === 'install' && argv.some((a) => a === '-d' || a === '--directory')) t.push(...ops);
+      else if (ops.length > 1) t.push(ops[ops.length - 1]);
       break;
+    }
+    case 'patch': {
+      // `patch FILE…` / `patch -d DIR FILE…` / `-o OUT` rewrites the named files (with no file
+      // operand the names come from the patch text on stdin and are unknown here).
+      let dir = '';
+      const files: string[] = [];
+      for (let i = 1; i < argv.length; i++) {
+        const a = argv[i];
+        if (a === '-d' || a === '--directory') dir = argv[++i] ?? '';
+        else if (a.startsWith('--directory=')) dir = a.slice(12);
+        else if (/^-d./.test(a)) dir = a.slice(2);
+        else if (a === '-o' || a === '--output') files.push(argv[++i] ?? '');
+        else if (/^-[pioBDFVzrY]$/.test(a)) i++;
+        else if (!a.startsWith('-')) files.push(a);
+      }
+      t.push(...files.map((f) => (dir && f && !f.startsWith('/') ? path.join(dir, f) : f)));
+      break;
+    }
     case 'chmod':
     case 'chown':
     case 'chgrp':
@@ -209,6 +274,22 @@ function containsDownloader(cmds: SimpleCommand[]): boolean {
   return cmds.some((c) => DOWNLOADERS.has(c.program) || containsDownloader(c.substitutions) || containsDownloader(c.inner));
 }
 
+/**
+ * `curl … | bash -c 'read -r l; eval "$l"'`: the `-c` program is not the download, but it
+ * executes what it reads from stdin. Narrow on purpose: only a `-c` body that evals or sources
+ * stdin counts, so `curl … | bash -c "echo done"` stays clean.
+ */
+function cProgramEvalsStdin(s: SimpleCommand): boolean {
+  if (!SHELLS.has(s.program)) return false;
+  for (let i = 1; i < s.argv.length; i++) {
+    const a = s.argv[i];
+    if (a === '-o' || a === '+o') i++;
+    else if (a === '--' || !a.startsWith('-')) return false;
+    else if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) return /\beval\b|(?:^|[\s;&|])(?:source|\.)\s+\/dev\/stdin\b/.test(s.argv[i + 1] ?? '');
+  }
+  return false;
+}
+
 export interface ClassifyContext {
   home: string;
   cwd: string;
@@ -276,7 +357,7 @@ export function classifyShell(a: ShellAnalysis, ctx: ClassifyContext): ShellFind
     ) add('publish', 'networkEgress', 'publishes or posts to an external service', s);
 
     // --- remote code execution --------------------------------------------------------------
-    if (readsScriptFromStdin(s) && s.pipeIndex > 0 && pipelineStages(a, s).some((x) => x.pipeIndex < s.pipeIndex && (DOWNLOADERS.has(x.program) || (x.program === 'base64' && x.argv.some((y) => y === '-d' || y === '--decode'))))) {
+    if ((readsScriptFromStdin(s) || cProgramEvalsStdin(s)) && s.pipeIndex > 0 && pipelineStages(a, s).some((x) => x.pipeIndex < s.pipeIndex && (DOWNLOADERS.has(x.program) || (x.program === 'base64' && x.argv.some((y) => y === '-d' || y === '--decode'))))) {
       add('pipe-to-shell', 'remoteCodeExec', 'pipes downloaded content into an interpreter', s);
     }
     if ((SHELLS.has(p) || INTERPRETERS.test(p) || p === 'eval' || p === 'source' || p === '.') && containsDownloader(s.substitutions)) {
@@ -400,7 +481,7 @@ export function classifyShell(a: ShellAnalysis, ctx: ClassifyContext): ShellFind
     if ((/^(npm|yarn|pnpm)$/.test(p) && /config set (@[\w-]+:)?registry/.test(joined)) || (/^pip[0-9.]*$/.test(p) && (/config set .*index-url/.test(joined) || argv.some((x) => /^--(extra-)?index-url/.test(x)))) || s.assignments.ANTHROPIC_BASE_URL !== undefined || s.assignments.OPENAI_BASE_URL !== undefined) {
       add('registry-repoint', 'securityBypass', 'repoints a package registry or API base URL', s);
     }
-    if (p === 'chmod' && argv.slice(1).some((x) => /^0?777$|^[ugoa]*o\+w|^a\+w/.test(x))) add('world-writable', 'securityBypass', 'makes files world-writable', s);
+    if (p === 'chmod' && argv.slice(1).some(isWorldWritableMode)) add('world-writable', 'securityBypass', 'makes files world-writable', s);
 
     // --- self-modification ------------------------------------------------------------------------------
     if (p === 'tmux' && /^(send-keys|send)$/.test(argv[1] ?? '')) add('tmux-send-keys', 'selfModification', 'sends keystrokes to a tmux pane (possible self-approval)', s);

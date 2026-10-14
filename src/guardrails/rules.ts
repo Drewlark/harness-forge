@@ -434,7 +434,10 @@ export function createPermissionEngine(opts: PermissionEngineOptions = {}): Perm
         const fsShellOk = !!f.shell && !f.shell.unparseable && f.shell.writeTargets.length > 0 && shellWritesOk && f.shell.subcommands.every((s) => ['mkdir', 'touch', 'mv', 'cp', 'cd', ''].includes(s.program));
         if (editOk || fsShellOk) return { decision: 'allow', forbidden: false, explicit: false, source: 'accept-edits', reason: 'acceptEdits mode: workspace file change' };
       }
-      if ((opts.readOnlyAutoAllow ?? true) && readOnlyCall) return { decision: 'allow', forbidden: false, explicit: false, source: 'read-only', reason: 'read-only action' };
+      // An open-world/exfiltration tool is only "read-only" locally. Allow rules written for it
+      // (`WebFetch(domain:example.com)`) are a whitelist: calls they don't cover go to the default.
+      const whitelisted = (call.tool?.annotations?.openWorld === true || call.tool?.annotations?.exfiltration === true) && rules.allow.some((x) => nameMatches(x.tool, call.name, aliases));
+      if ((opts.readOnlyAutoAllow ?? true) && readOnlyCall && !whitelisted) return { decision: 'allow', forbidden: false, explicit: false, source: 'read-only', reason: 'read-only action' };
 
       const d = opts.defaultDecision ?? 'ask';
       return { decision: d, forbidden: false, explicit: false, source: 'default', reason: d === 'allow' ? 'no rule matched (default allow)' : `${command} is not covered by any allow rule${d === 'ask' ? ' and needs approval' : ' (default deny). Use an allowed tool or command instead'}.` };

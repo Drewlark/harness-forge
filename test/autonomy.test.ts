@@ -313,3 +313,19 @@ test('fileVerifier', async () => {
   assert.equal((await fileVerifier({ mustExist: ['out.md'], contains: [{ path: 'out.md', pattern: 'result: \\d+' }] }).verify({ env })).pass, true);
   assert.equal((await fileVerifier({ mustNotExist: ['out.md'] }).verify({ env })).pass, false);
 });
+
+test('protectedPaths: shell writes via &>, N>, quotes, multi-operand, dd and extractors are denied', async () => {
+  // Found by agents in the harness-forge research-market experiment (exchange-1, C138/C152).
+  const denied = async (command: string) => {
+    const env = new MemoryEnvironment({ 'tests/a.test.ts': 'x\n' }).onExec(() => ({ exitCode: 0, stdout: '', stderr: '', durationMs: 1 }));
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: 'bash', input: { command } }] }, { text: 'done' }]);
+    await runAgent({ provider, model: 't', env, tools: [bashTool()], plugins: [protectedPaths({ patterns: ['tests/**'] })] }, 'go');
+    return /is protected/.test(JSON.stringify(provider.requests[1].messages.at(-1)));
+  };
+  for (const c of ['echo x &> tests/a.test.ts', 'make 2> tests/a.test.ts', 'echo x >"tests/a.test.ts"', 'echo x | tee -a log tests/a.test.ts', 'sed -i.bak s/a/b/ tests/a.test.ts', 'sed -i s/a/b/ x tests/a.test.ts', 'install -m 644 src/x tests/a.test.ts', 'dd if=/dev/zero of=tests/a.test.ts', 'tar xzf p.tgz -C tests', 'unzip p.zip -d tests', 'mv k1 k2 tests/a.test.ts']) {
+    assert.equal(await denied(c), true, c);
+  }
+  for (const c of ['grep -r x tests', 'echo x > dist/out.txt', 'tar tzf p.tgz', 'tar czf o.tgz -C tests .', 'sed -n 5p tests/a.test.ts', 'pip install -r tests/req.txt']) assert.equal(await denied(c), false, c);
+  assert.deepEqual(shellWriteTargets('mv a b; echo hi'), ['a', 'b']);
+  assert.deepEqual(shellWriteTargets('make 2>&1 | tee log'), ['log']);
+});
