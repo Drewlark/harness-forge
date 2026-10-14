@@ -379,3 +379,31 @@ test('anthropicMemoryToolHandler: memory_20250818 commands, path validation, ind
   ]);
   assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), tools: [tool] }, 'go')).status, 'completed');
 });
+
+test('integrations globToRegExp: malformed classes and braces compile instead of throwing', () => {
+  assert.ok(globToRegExp('[b-/]x').test('/x'), 'a descending range is literal members');
+  assert.ok(globToRegExp('[b-/]x').test('-x'));
+  assert.ok(!globToRegExp('[b-/]x').test('cx'));
+  assert.ok(globToRegExp('[abc').test('[abc'), 'an unterminated [ is literal');
+  assert.ok(globToRegExp('{a,b').test('{a,b'), 'an unterminated { is literal');
+  assert.ok(globToRegExp('[]]').test(']'), 'a leading ] is a member');
+  assert.ok(!globToRegExp('[!]a]').test('a'));
+  assert.ok(globToRegExp('[!]a]').test('x'));
+  // control
+  assert.ok(globToRegExp('a{b,c}').test('ac'));
+  assert.ok(globToRegExp('[!ab]x').test('cx'));
+  assert.ok(!globToRegExp('[a-z].md').test('1.md'));
+});
+
+test('globToRegExp (integrations and tools): never throws on arbitrary patterns', async () => {
+  const { globToRegExp: searchGlob } = await import('../src/tools/search.ts');
+  const alphabet = '*?[]{},.ab/-\\^!';
+  let seed = 0x2f6e2b1;
+  const pick = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let k = 0; k < 3000; k++) {
+    let p = '';
+    for (let j = 1 + pick(10); j > 0; j--) p += alphabet[pick(alphabet.length)];
+    assert.doesNotThrow(() => globToRegExp(p).test('a/b'), `integrations: ${p}`);
+    assert.doesNotThrow(() => searchGlob(p).test('a/b'), `tools: ${p}`);
+  }
+});

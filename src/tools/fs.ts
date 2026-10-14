@@ -81,6 +81,8 @@ export function readTool(opts: FsToolOptions = {}): Tool {
       const start = Math.max(1, offset ?? 1);
       const count = limit ?? maxLines;
       const slice = lines.slice(start - 1, start - 1 + count);
+      // Say so rather than return "": an empty answer reads as "the rest of the file is blank".
+      if (!slice.length) return ok(`(offset ${start} is past the end of ${path}: ${lines.length} lines)`, { path: abs, lines: lines.length });
       const width = String(start + slice.length).length;
       const body = slice
         .map((l, i) => `${String(start + i).padStart(Math.max(width, 5))}\t${l.length > maxLineChars ? l.slice(0, maxLineChars) + ' [line truncated]' : l}`)
@@ -206,7 +208,13 @@ export function listTool(): Tool {
     inputSchema: s.object({ path: s.optional(s.string('Directory path (default: workspace root)')) }),
     annotations: { readOnly: true },
     async execute({ path }, ctx) {
-      const entries = await ctx.env.listDir(ctx.env.resolve(path ?? '.'));
+      const abs = ctx.env.resolve(path ?? '.');
+      // "(empty)" must mean an empty directory, not a file or a path that does not exist.
+      // (The workspace root of an empty in-memory env has no stat entry; it is still a directory.)
+      const st = await ctx.env.stat(abs).catch(() => null);
+      if (!st && abs !== ctx.env.resolve('.')) return fail(`No such path: ${path}`);
+      if (st && !st.isDir) return fail(`${path} is a file, not a directory; use read to see its contents`);
+      const entries = await ctx.env.listDir(abs);
       return ok(entries.map((e) => (e.isDir ? `${e.name}/` : e.name)).join('\n') || '(empty)');
     },
   });
