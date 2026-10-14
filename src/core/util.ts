@@ -1,5 +1,8 @@
 import type { ContentPart, Message, ModelPricing, TextPart, ToolCallPart, ToolResult, Usage, UsageTotals } from './types.ts';
 
+/** Session state key: verbatim user-authored texts (task, then steers) in order, recorded as they enter the transcript. */
+export const USER_MESSAGES_KEY = 'context.userMessages';
+
 let counter = 0;
 export function newId(prefix = 'id'): string {
   counter = (counter + 1) % 1_000_000;

@@ -19,7 +19,7 @@
  * blocks are stripped from carried-over turns (they are bound to the old prefix).
  */
 import type { ContentPart, ContextState, ContextStrategy, EpochTransition, HarnessPlugin, Message, ModelProvider, SessionHandle } from '../core/types.ts';
-import { estimateMessageTokens, estimateTokens, stableStringify, textOf } from '../core/util.ts';
+import { estimateMessageTokens, estimateTokens, stableStringify, textOf, USER_MESSAGES_KEY } from '../core/util.ts';
 import { CONTEXT_AWARENESS, HANDOFF_TEMPLATE, SUMMARY_TEMPLATE } from '../prompts/library.ts';
 import { clearReadState, markFileSeen } from '../tools/fs.ts';
 import { getTodos, renderTodos } from '../tools/todo.ts';
@@ -31,15 +31,17 @@ import { contextProfile, thresholds, type ContextProfile } from './profiles.ts';
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-const USER_MSGS_KEY = 'context.userMessages';
-
-/** Verbatim user-authored messages (task + steers) across epochs. User messages are the ground truth for intent (Codex keeps them verbatim). */
+/**
+ * Verbatim user-authored messages (task + steers) across epochs. User messages are the ground truth for intent (Codex keeps them verbatim).
+ * The session records them as they enter the transcript (a steer may share a message with tool results or reminders);
+ * prompt-kind messages are a fallback for other SessionHandle implementations.
+ */
 export function collectUserMessages(session: SessionHandle, messages: readonly Message[]): string[] {
-  const saved = (session.state.get(USER_MSGS_KEY) as string[] | undefined) ?? [];
-  const fresh = messages.filter((m) => m.role === 'user' && (m.meta?.kind === 'prompt' || m.meta?.kind === 'steer')).map((m) => textOf(m.content));
+  const saved = (session.state.get(USER_MESSAGES_KEY) as string[] | undefined) ?? [];
+  const fresh = messages.filter((m) => m.role === 'user' && m.meta?.kind === 'prompt').map((m) => textOf(m.content));
   const all = [...saved];
   for (const f of fresh) if (!all.includes(f)) all.push(f);
-  session.state.set(USER_MSGS_KEY, all);
+  session.state.set(USER_MESSAGES_KEY, all);
   return all;
 }
 
@@ -232,6 +234,8 @@ export function summarizeHistory(opts: SummarizeOptions = {}): ContextStrategy {
         const seed = await buildSeed(session, state, { summary, rehydrateFiles: opts.rehydrateFiles ?? 3, maxFileTokens: opts.maxFileTokens });
         return { seed: [seed], reason: `summarized epoch ${state.epoch} (~${state.estimatedTokens} tokens)${state.force ? ` [${state.force}]` : ''}` };
       } catch (e) {
+        // An abort is not a summarizer failure: don't fall back to a transition the session will never use.
+        if (session.signal.aborted) throw e;
         failures++;
         session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'degraded', data: { kind: 'summarizer-failed', error: (e as Error).message, failures } });
         if (state.force || state.estimatedTokens >= t.hard) return fallback.maybeTransition({ ...state, force: state.force ?? 'hard-limit' }, session);
@@ -352,8 +356,8 @@ export function slidingWindow(opts: { keepTokens?: number; profile?: Partial<Con
         used += tk;
         cut--;
       }
-      // Start at a user message that doesn't answer a dropped tool call.
-      while (cut < msgs.length && !(msgs[cut].role === 'user' && !msgs[cut].content.some((p) => p.type === 'tool_result'))) cut++;
+      // Never start at tool results answering a dropped call; an assistant turn is fine (pure tool loops have no other user messages).
+      while (cut < msgs.length && msgs[cut].role === 'user' && msgs[cut].content.some((p) => p.type === 'tool_result')) cut++;
       const tail = msgs.slice(cut).map(stripThinking);
       const seed = await buildSeed(session, state, { heading: `Older context was dropped to fit the window (epoch ${state.epoch + 1}). The most recent turns follow. Re-read files before editing.` });
       if (tail.length && tail[0].role === 'user') {

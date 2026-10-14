@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Session } from '../src/core/session.ts';
+import { Session, validateTranscript } from '../src/core/session.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 import { fsTools } from '../src/tools/fs.ts';
 import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext } from '../src/context/strategies.ts';
 import { artifactTracker } from '../src/context/artifacts.ts';
 import { contextProfile, thresholds } from '../src/context/profiles.ts';
-import type { AgentEvent, ModelRequest } from '../src/core/types.ts';
+import type { AgentEvent, ModelRequest, Tool } from '../src/core/types.ts';
 
 const big = (n: number) => ('x'.repeat(99) + '\n').repeat(Math.ceil(n / 100));
 const lastText = (req: ModelRequest) => JSON.stringify(req.messages[req.messages.length - 1].content);
@@ -161,4 +161,73 @@ test('anthropicNativeContext builds provider options', () => {
   assert.deepEqual(o.betas.sort(), ['compact-2026-01-12', 'context-management-2025-06-27']);
   assert.equal(o.context_management.edits.length, 2);
   assert.equal(o.context_management.edits[1].trigger.value, 120_000);
+});
+
+const resetTool = (): Tool => ({ name: 'reset', description: 'reset', inputSchema: { type: 'object', properties: {} }, async execute(_i, ctx) { ctx.session.requestContextReset('test'); return 'ok'; } });
+
+test('steers queued during a tool round survive summarization verbatim', async () => {
+  let n = 0;
+  const provider = new ScriptedProvider([(req) => {
+    if (lastText(req).includes('<summary>')) return { text: '<summary>did some work so far</summary>' };
+    return ++n === 1 ? { toolCalls: [{ name: 'reset', input: {} }] } : { text: 'finished' };
+  }], { onExhausted: 'repeat-last' });
+  const steerTool: Tool = { ...resetTool(), async execute(_i, ctx) { ctx.session.steer('USE POSTGRES'); ctx.session.requestContextReset('test'); return 'ok'; } };
+  const s = new Session({ provider, model: 't', env: new MemoryEnvironment(), context: summarizeHistory({ triggerTokens: 1e9 }), tools: [steerTool] });
+  const r = await s.run('ORIGINAL TASK');
+  assert.equal(r.epochs, 2);
+  assert.match(JSON.stringify(provider.requests.at(-1)!.messages[0].content), /original-task>\\nORIGINAL TASK[\s\S]*later-user-messages[\s\S]*USE POSTGRES/);
+});
+
+test('slidingWindow keeps recent turns of a pure tool loop', async () => {
+  let n = 0;
+  const provider = new ScriptedProvider([() => (++n <= 10 ? { toolCalls: [{ name: n === 10 ? 'reset' : 'step', input: {} }] } : { text: 'done' })], { onExhausted: 'repeat-last' });
+  const step: Tool = { name: 'step', description: 'step', inputSchema: { type: 'object', properties: {} }, async execute() { return big(2000); } };
+  const s = new Session({ provider, model: 't', env: new MemoryEnvironment(), context: slidingWindow({ keepTokens: 3000 }), tools: [step, resetTool()] });
+  const r = await s.run('task');
+  assert.equal(r.epochs, 2);
+  const msgs = provider.requests[10].messages;
+  assert.ok(msgs.length > 1, `kept ${msgs.length} messages`);
+  assert.equal(msgs[1].role, 'assistant');
+  assert.deepEqual(validateTranscript(msgs), []);
+});
+
+test('abort during the summarizer call ends the run aborted without a fallback transition', async () => {
+  let s: Session;
+  const compacts: AgentEvent[] = [];
+  const provider = new ScriptedProvider([(req) => {
+    if (lastText(req).includes('<summary>')) { s.abort('user cancelled'); throw new DOMException('aborted', 'AbortError'); }
+    return { toolCalls: [{ name: 'reset', input: {} }] };
+  }], { onExhausted: 'repeat-last' });
+  s = new Session({ provider, model: 't', env: new MemoryEnvironment(), context: summarizeHistory({ triggerTokens: 1e9 }), tools: [resetTool()], sinks: [(e) => e.type === 'compact' && compacts.push(e)] });
+  const r = await s.run('task');
+  assert.equal(r.status, 'aborted');
+  assert.equal(compacts.length, 0);
+});
+
+test('Message[] input keeps its task across a summarized epoch', async () => {
+  let n = 0;
+  const provider = new ScriptedProvider([(req) => {
+    if (lastText(req).includes('<summary>')) return { text: '<summary>made progress on things</summary>' };
+    return ++n === 1 ? { toolCalls: [{ name: 'reset', input: {} }] } : { text: 'done' };
+  }], { onExhausted: 'repeat-last' });
+  const s = new Session({ provider, model: 't', env: new MemoryEnvironment(), context: summarizeHistory({ triggerTokens: 1e9 }), tools: [resetTool()] });
+  await s.run([{ role: 'user', content: [{ type: 'text', text: 'THE REAL TASK' }] }]);
+  assert.match(JSON.stringify(provider.requests.at(-1)!.messages[0].content), /THE REAL TASK/);
+});
+
+test('a context_overflow response with tool calls answers them before transitioning', async () => {
+  const reqs: ModelRequest[] = [];
+  let n = 0;
+  const overflow = { content: [{ type: 'text', text: 'I will run' }, { type: 'tool_call', id: 'cx', name: 'step', input: {} }], stopReason: 'context_overflow', model: 't', usage: { inputTokens: 0, outputTokens: 0 } } as const;
+  const provider = new ScriptedProvider([(req) => {
+    reqs.push(req);
+    if (lastText(req).includes('<summary>')) return { text: '<summary>progress so far is fine</summary>' };
+    return ++n === 1 ? (overflow as any) : { text: 'done' };
+  }], { onExhausted: 'repeat-last' });
+  const step: Tool = { name: 'step', description: 'step', inputSchema: { type: 'object', properties: {} }, async execute() { return 'ok'; } };
+  const r = await new Session({ provider, model: 't', env: new MemoryEnvironment(), context: summarizeHistory({ triggerTokens: 1e9 }), tools: [step] }).run('task');
+  assert.equal(r.status, 'completed');
+  const summaryReq = reqs.find((q) => lastText(q).includes('<summary>'))!;
+  assert.deepEqual(validateTranscript(summaryReq.messages), []);
+  assert.match(JSON.stringify(summaryReq.messages.at(-2)!.content), /not executed/);
 });
