@@ -380,6 +380,18 @@ test('anthropicMemoryToolHandler: memory_20250818 commands, path validation, ind
   assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), tools: [tool] }, 'go')).status, 'completed');
 });
 
+test('skills: symlinked skill directories and SKILL.md files are discovered; symlink cycles terminate', () => {
+  const base = path.join(root, 'sk-links');
+  write('sk-links/real/linked-dir/SKILL.md', '---\nname: linked-dir\ndescription: does x\n---\nbody');
+  write('sk-links/skills/linked-file/real.md', '---\nname: linked-file\ndescription: does y\n---\nbody');
+  fs.symlinkSync(path.join(base, 'real', 'linked-dir'), path.join(base, 'skills', 'linked-dir'));
+  fs.symlinkSync(path.join(base, 'skills', 'linked-file', 'real.md'), path.join(base, 'skills', 'linked-file', 'SKILL.md'));
+  fs.symlinkSync(path.join(base, 'skills'), path.join(base, 'skills', 'loop'));
+  const { skills, warnings } = loadSkills(path.join(base, 'skills'), { maxDepth: 6 });
+  assert.deepEqual(skills.map((s) => s.name).sort(), ['linked-dir', 'linked-file']);
+  assert.deepEqual(warnings, []);
+});
+
 test('memoryPlugin readOnly is enforced with commandSet anthropic', async () => {
   const dir = path.join(root, 'mem-ro');
   write('mem-ro/a.md', 'keep');
