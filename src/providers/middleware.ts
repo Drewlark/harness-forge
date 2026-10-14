@@ -119,9 +119,17 @@ export function callTimeout(ms: number): ModelMiddleware {
     const ac = new AbortController();
     const onAbort = () => ac.abort(req.signal?.reason);
     req.signal?.addEventListener('abort', onAbort, { once: true });
-    const t = setTimeout(() => ac.abort(new Error(`model call timed out after ${ms}ms`)), ms);
+    let timedOut = false;
+    const t = setTimeout(() => {
+      timedOut = true;
+      ac.abort(new Error(`model call timed out after ${ms}ms`));
+    }, ms);
     try {
       return await next({ ...req, signal: ac.signal });
+    } catch (e) {
+      // SDKs report any abort as a generic "Request was aborted."; name the timeout so logs say what happened and retry() treats it as transient.
+      if (timedOut && !req.signal?.aborted) throw new Error(`model call timed out after ${ms}ms`, { cause: e });
+      throw e;
     } finally {
       clearTimeout(t);
       req.signal?.removeEventListener('abort', onAbort);

@@ -20,6 +20,7 @@ import type {
   HookPayloads,
   Message,
   MessageMeta,
+  ModelCapabilities,
   ModelMiddleware,
   ModelProvider,
   ModelRequest,
@@ -309,6 +310,12 @@ export class Session implements SessionHandle {
         // Epoch transitions happen before pending context is flushed, so verifier feedback / steers /
         // reminders queued for this turn land in the new epoch instead of being summarized away.
         await this.maybeTransition();
+        // Below the strategy's own thresholds there may still be too little room left for a reply
+        // (small local windows, long thinking): start a new epoch rather than send a starved request.
+        if (cfg.context) {
+          const budget = this.outputBudget();
+          if (budget && budget.room < budget.minRoom) await this.maybeTransition('output_room');
+        }
 
         // Pending context (steers, hook context) lands before the request.
         if (this.pending.length) {
@@ -464,6 +471,17 @@ export class Session implements SessionHandle {
     return caps?.contextWindow ?? 200_000;
   }
 
+  /**
+   * Output tokens left in the context window for the next reply. Servers that don't enforce the
+   * window themselves (Ollama, llama.cpp) shift context mid-reply and keep generating, so a
+   * request whose prompt nearly fills the window can run until a timeout kills it.
+   */
+  outputBudget(): { room: number; minRoom: number } | undefined {
+    const caps = this.provider.capabilities?.(this.model);
+    if (!caps) return undefined;
+    return { room: outputRoom(caps.contextWindow, this.estimatedTokens()), minRoom: Math.min(8192, Math.floor(caps.contextWindow / 4)) };
+  }
+
   private async maybeTransition(force?: string): Promise<void> {
     // (force: a reason string that makes the strategy transition regardless of thresholds)
     if (!force && this.resetRequest) {
@@ -543,6 +561,12 @@ export class Session implements SessionHandle {
   ): Promise<ModelResponse> {
     const provider = opts.provider ?? this.provider;
     let request: ModelRequest = { ...req, model: req.model ?? this.model, signal: req.signal ?? this.signal };
+    // Side calls (summaries, judges) that reuse the transcript need the same output fitting as the main call.
+    const caps = provider.capabilities?.(request.model);
+    if (caps) {
+      const prompt = estimateMessageTokens(request.messages) + Math.ceil(JSON.stringify(request.system).length / 3.5 + JSON.stringify(request.tools).length / 3.5);
+      request = fitOutput(request, caps, prompt);
+    }
     const pre = await this.runHooks('model.request', { request, purpose: opts.purpose ?? 'side' });
     request = pre.payload.request;
     const chain = this.middleware.reduceRight<(r: ModelRequest) => Promise<ModelResponse>>(
@@ -562,6 +586,8 @@ export class Session implements SessionHandle {
   private async callModel(): Promise<ModelResponse> {
     const cfg = this.config;
     let request = this.buildRequest();
+    const caps = this.provider.capabilities?.(this.model);
+    if (caps) request = fitOutput(request, caps, this.estimatedTokens());
     const mode = cfg.transcriptValidation ?? 'repair';
     if (mode !== 'off') {
       const problems = validateTranscript(request.messages);
@@ -917,4 +943,20 @@ export function startAgent(config: AgentConfig, input: string | Message[]): RunH
 
 export async function runAgent(config: AgentConfig, input: string | Message[]): Promise<RunResult> {
   return new Session(config).run(input);
+}
+
+/** Tokens left for a reply after the prompt, less a 2% margin for estimation error. */
+function outputRoom(window: number, promptTokens: number): number {
+  return window - promptTokens - Math.ceil(window * 0.02);
+}
+
+/**
+ * Lower the request's max output tokens to what still fits in the window. It only ever lowers:
+ * the comparison point is what the request would ask for anyway (its own maxTokens, or 32k,
+ * the Anthropic provider default), so requests to large-window models are unchanged.
+ */
+export function fitOutput(request: ModelRequest, caps: ModelCapabilities, promptTokens: number): ModelRequest {
+  const room = outputRoom(caps.contextWindow, promptTokens);
+  const wanted = request.maxTokens ?? Math.min(caps.maxOutputTokens, 32_000);
+  return room < wanted ? { ...request, maxTokens: Math.max(256, room) } : request;
 }

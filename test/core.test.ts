@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Session, runAgent, startAgent } from '../src/core/session.ts';
+import { Session, runAgent, startAgent, fitOutput } from '../src/core/session.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 import { fsTools } from '../src/tools/fs.ts';
@@ -178,4 +178,30 @@ test('max turns and structured output enforcement', async () => {
   const loop = new ScriptedProvider([{ toolCalls: [{ name: 'ls', input: {} }] }], { onExhausted: 'repeat-last' });
   const r2 = await runAgent({ provider: loop, model: 't', env: new MemoryEnvironment({ x: '1' }), tools: fsTools(), maxTurns: 3 }, 'q');
   assert.equal(r2.status, 'max_turns');
+});
+
+test('fitOutput lowers max tokens to what fits in a small window and leaves large windows alone', () => {
+  const req = { model: 'm', system: [], messages: [], tools: [] };
+  assert.equal(fitOutput(req, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 10_000).maxTokens, 16_384 - 10_000 - 328);
+  assert.equal(fitOutput(req, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 16_300).maxTokens, 256);
+  assert.equal(fitOutput(req, { contextWindow: 1_000_000, maxOutputTokens: 128_000 }, 900_000).maxTokens, undefined);
+  assert.equal(fitOutput({ ...req, maxTokens: 500 }, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 10_000).maxTokens, 500);
+});
+
+test('a nearly full small window forces an epoch transition before the call, and the request carries the room left', async () => {
+  const forced: Array<string | undefined> = [];
+  const context = {
+    name: 'test-reset',
+    async maybeTransition(state: { force?: string }) {
+      forced.push(state.force);
+      return state.force ? { seed: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Continue the task.' }] }], reason: 'test' } : null;
+    },
+  };
+  const provider = new ScriptedProvider([{ text: 'done' }], { capabilities: { contextWindow: 4096, maxOutputTokens: 4096 } });
+  const result = await runAgent({ provider, model: 'local', env: new MemoryEnvironment({}), tools: [], context }, 'word '.repeat(2600));
+  assert.equal(result.status, 'completed');
+  assert.ok(forced.includes('output_room'), `forced: ${forced}`);
+  const sent = provider.requests[0];
+  assert.equal(JSON.stringify(sent.messages).includes('word word'), false);
+  assert.ok(sent.maxTokens !== undefined && sent.maxTokens > 3000 && sent.maxTokens < 4096, `maxTokens ${sent.maxTokens}`);
 });

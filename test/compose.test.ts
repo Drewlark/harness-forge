@@ -102,3 +102,14 @@ test('model.contextWindow sets the served window for openai-compatible models', 
   assert.match(validateSpec({ ...spec, model: { ...spec.model, contextWindow: 512 } }).join('\n'), /contextWindow must be an integer/);
   assert.match(validateSpec({ ...spec, model: { ...spec.model, provider: 'anthropic' } }).join('\n'), /only supported for provider openai-compatible/);
 });
+
+test('model.callTimeoutMs sets the resilience per-call timeout', async () => {
+  const spec = getBlueprint('minimal').build({ callTimeoutMs: 1000, maxTurns: 3 });
+  assert.equal(spec.model.callTimeoutMs, 1000);
+  assert.match(validateSpec({ ...spec, model: { ...spec.model, callTimeoutMs: 50 } }).join('\n'), /callTimeoutMs must be a number ≥ 1000/);
+  const slow = new ScriptedProvider([(r) => new Promise((_, reject) => r.signal?.addEventListener('abort', () => reject(new Error('Request was aborted.')), { once: true }))]);
+  const h = await buildHarness({ ...spec, components: [{ use: 'providers/resilience', with: { maxAttempts: 1 } }], telemetry: {} }, { provider: slow, env: new MemoryEnvironment({}), task: 't' });
+  const result = await h.run('t');
+  assert.equal(result.status, 'error');
+  assert.match(result.reason ?? '', /model call timed out after 1000ms/);
+});

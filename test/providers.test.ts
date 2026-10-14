@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AnthropicProvider } from '../src/providers/anthropic.ts';
 import { OpenAICompatibleProvider } from '../src/providers/openai-compatible.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
-import { retry, fallback, recorder, responseCache, router, isRetryable } from '../src/providers/middleware.ts';
+import { retry, fallback, recorder, responseCache, router, isRetryable, callTimeout } from '../src/providers/middleware.ts';
 import type { ModelRequest, Message } from '../src/core/types.ts';
 
 const convo: Message[] = [
@@ -154,4 +154,25 @@ test('middleware: retry on 529, no retry on 400, fallback, recorder, cache, rout
   const cheap = new ScriptedProvider([{ text: 'cheap' }]);
   const rr = await router((q) => (q.messages.length === 1 ? { provider: cheap, model: 'small' } : null))(req({ messages: [convo[0]] }), (q) => p.generate(q));
   assert.equal((rr.content[0] as any).text, 'cheap');
+});
+
+test('OpenAI-compatible generate reads Ollama-style reasoning and treats cut-off tool calls as max_tokens', async () => {
+  const reply = (message: any, finish_reason: string) => ({ chat: { completions: { create: async () => ({ id: 'c', model: 'qwen', choices: [{ finish_reason, message }], usage: { prompt_tokens: 5, completion_tokens: 5 } }) } } });
+  const thought = await new OpenAICompatibleProvider({ client: reply({ content: 'Four', reasoning: 'two plus two' }, 'stop') }).generate(req({ model: 'qwen' }));
+  assert.deepEqual(thought.content[0], { type: 'thinking', text: 'two plus two' });
+  assert.equal(thought.stopReason, 'end_turn');
+  const cut = await new OpenAICompatibleProvider({ client: reply({ content: null, tool_calls: [{ id: 'k', function: { name: 'write', arguments: '{"path":"a.js","content":"fun' } }] }, 'length') }).generate(req({ model: 'qwen' }));
+  assert.equal(cut.stopReason, 'max_tokens');
+});
+
+test('callTimeout names the timeout even when the SDK reports a generic abort', async () => {
+  const sdkLike = (r: { signal?: AbortSignal }) =>
+    new Promise<never>((_, reject) => r.signal?.addEventListener('abort', () => reject(new Error('Request was aborted.')), { once: true }));
+  await assert.rejects(callTimeout(20)(req(), sdkLike as any), /model call timed out after 20ms/);
+  assert.ok(isRetryable(new Error('model call timed out after 20ms')));
+  // An abort from the caller (session stop) still surfaces as the caller's abort.
+  const outer = new AbortController();
+  const p = callTimeout(5_000)({ ...req(), signal: outer.signal }, sdkLike as any);
+  outer.abort('stop');
+  await assert.rejects(p, /Request was aborted/);
 });
