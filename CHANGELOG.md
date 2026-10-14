@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 - Task board: `complete()` re-checks the claim after the completion gate runs, so a gate that outlasts the claim TTL can no longer mark a task done that another agent took over, or delete that agent's lock. `renew()` now refuses expired claims (claim again instead), so it cannot overwrite a concurrent takeover.
+- `spawnSubagent` honors a definition's explicit `budget.limits` when the parent has no budget pool; previously they were ignored and the child ran unbounded.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
