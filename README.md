@@ -49,6 +49,7 @@ No API key? These examples use a scripted model:
 - `node examples/02-custom-component.ts`: writing a component
 - `node examples/04-orchestrator-workers.ts`: fan-out
 - `node examples/05-ablation.ts`: measuring whether each component improves results enough to justify its cost
+- `SYNTHCHRON_DIR=… node examples/07-synthchron.ts`: a generated eval suite (synthetic language-family reconstruction) worked in a shell, graded by a program on the host so the answer never enters the workspace
 
 ### Let a model design the harness
 ```bash

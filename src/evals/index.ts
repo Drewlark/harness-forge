@@ -98,3 +98,4 @@ export {
   type FailureMode,
   type LlmFailureVerdict,
 } from './failure-analysis.ts';
+export { synthchronGrader, synthchronPrompt, synthchronSuite, synthchronWorkspace, type SynthchronScore, type SynthchronSuiteOptions } from './synthchron.ts';
