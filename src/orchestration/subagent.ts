@@ -44,6 +44,7 @@ import { Session } from '../core/session.ts';
 import type {
   AgentConfig,
   AgentEvent,
+  Effort,
   Environment,
   HarnessPlugin,
   HookRegistration,
@@ -80,6 +81,14 @@ export interface SubagentDefinition {
   budget?: 'share' | { fraction?: number; limits?: BudgetLimits };
   /** Extra AgentConfig fields (hooks, middleware, context, reasoning, pricing, …). */
   config?: Partial<Omit<AgentConfig, 'provider' | 'model' | 'env' | 'parent' | 'signal' | 'system' | 'tools'>>;
+  /**
+   * Reasoning effort for this agent (shorthand for `config.reasoning.effort`). Match effort to
+   * the role: a search or summarizing agent rarely benefits from high effort, a reviewer or
+   * planner often does. Unset: the child uses the provider default, not the parent's effort.
+   */
+  effort?: Effort;
+  /** Ceiling for effort chosen per call (SubagentOptions.effort or the task tool's `effort`). */
+  maxEffort?: Effort;
 }
 
 export interface SubagentOptions {
@@ -101,6 +110,8 @@ export interface SubagentOptions {
   framing?: boolean | string;
   /** Extra abort signal (the parent's own signal is always honored). */
   signal?: AbortSignal;
+  /** Effort for this spawn, overriding the definition's (capped at its `maxEffort`). */
+  effort?: Effort;
 }
 
 export interface SubagentToolOptions extends Omit<SubagentOptions, 'signal'> {
@@ -108,6 +119,21 @@ export interface SubagentToolOptions extends Omit<SubagentOptions, 'signal'> {
   name?: string;
   /** Tool timeout. Default 30 minutes. */
   timeoutMs?: number;
+  /**
+   * Let the delegating model pick reasoning effort per call (an optional `effort` parameter).
+   * `true` offers low/medium/high; a list offers exactly those levels. Each agent's `maxEffort`
+   * still caps the choice. Default false.
+   */
+  chooseEffort?: boolean | Effort[];
+}
+
+const EFFORT_ORDER: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Effort for a spawn: the per-call choice, else the definition's, capped at `maxEffort`. */
+export function resolveSubagentEffort(def: Pick<SubagentDefinition, 'effort' | 'maxEffort' | 'config'>, requested?: Effort): Effort | undefined {
+  const e = requested ?? def.effort ?? def.config?.reasoning?.effort;
+  if (!e || !def.maxEffort) return e;
+  return EFFORT_ORDER.indexOf(e) > EFFORT_ORDER.indexOf(def.maxEffort) ? def.maxEffort : e;
 }
 
 export interface SubagentRunResult extends RunResult {
@@ -251,6 +277,7 @@ export async function spawnSubagent(parent: SessionHandle, def: SubagentDefiniti
     const bubble = opts.bubbleEvents ?? true;
     const sinks = bubble === false ? [] : [(e: AgentEvent) => (typeof bubble === 'function' && !bubble(e) ? undefined : parent.emit(e))];
 
+    const effort = resolveSubagentEffort(def, opts.effort);
     const cfg: AgentConfig = {
       ...def.config,
       name: def.name,
@@ -266,6 +293,7 @@ export async function spawnSubagent(parent: SessionHandle, def: SubagentDefiniti
       pricing: { ...(parent.config.pricing ?? {}), ...(def.config?.pricing ?? {}) },
       sinks: [...sinks, ...(def.config?.sinks ?? [])],
       maxTurns: def.maxTurns ?? def.config?.maxTurns,
+      ...(effort ? { reasoning: { ...(def.config?.reasoning ?? {}), effort } } : {}),
       outputSchema: def.outputSchema,
       parent: { session: parent, name: label },
       signal,
@@ -275,6 +303,7 @@ export async function spawnSubagent(parent: SessionHandle, def: SubagentDefiniti
     emitOn(parent, 'subagent.start', {
       name: def.name,
       label,
+      ...(effort ? { effort } : {}),
       task: truncateMiddle(brief, 2000).text,
       depth: childDepth,
       isolation: forkEnv ? 'fork' : 'shared',
@@ -352,20 +381,24 @@ function toolDescription(defs: SubagentDefinition[], opts: SubagentToolOptions):
 }
 
 /** A `task`-style tool that delegates to named subagent definitions. */
-export function subagentTool(defs: SubagentDefinition[], opts: SubagentToolOptions = {}): Tool<{ agent?: string; task: string; description?: string }> {
+export function subagentTool(defs: SubagentDefinition[], opts: SubagentToolOptions = {}): Tool<{ agent?: string; task: string; description?: string; effort?: Effort }> {
   if (!defs.length) throw new Error('subagentTool requires at least one subagent definition');
   const names = defs.map((d) => d.name);
   if (new Set(names).size !== names.length) throw new Error(`duplicate subagent names: ${names.join(', ')}`);
   const allReadOnly = defs.every((d) => d.readOnly);
   const agentSchema = s.enum(names, 'Which subagent to delegate to');
+  const effortChoices: Effort[] = opts.chooseEffort === true ? ['low', 'medium', 'high'] : Array.isArray(opts.chooseEffort) ? opts.chooseEffort : [];
 
-  const tool: Tool<{ agent?: string; task: string; description?: string }> = {
+  const tool: Tool<{ agent?: string; task: string; description?: string; effort?: Effort }> = {
     name: opts.name ?? 'task',
     description: toolDescription(defs, opts),
     inputSchema: s.object({
       agent: defs.length === 1 ? s.optional(agentSchema) : agentSchema,
       task: s.string('The complete, self-contained brief: goal, relevant context, expected output, boundaries.', { minLength: 1 }),
       description: s.optional(s.string('Short 3-6 word label for logs')),
+      ...(effortChoices.length
+        ? { effort: s.optional(s.enum(effortChoices, 'Reasoning effort for this subagent: low for lookups, search and summaries; high for debugging, review and design. Omit for the agent default.')) }
+        : {}),
     }),
     // The core decides parallelism per tool (not per call), so only an all-read-only roster is parallel-safe.
     annotations: { readOnly: allReadOnly, parallelSafe: allReadOnly, effect: allReadOnly ? 'none' : 'at-least-once' },
@@ -373,7 +406,7 @@ export function subagentTool(defs: SubagentDefinition[], opts: SubagentToolOptio
     async execute(input, ctx): Promise<ToolResult> {
       const def = input.agent ? defs.find((d) => d.name === input.agent) : defs.length === 1 ? defs[0] : undefined;
       if (!def) return { content: `Unknown subagent "${input.agent ?? ''}". Available: ${names.join(', ')}.`, isError: true };
-      const r = await spawnSubagent(ctx.session, def, input.task, { ...opts, signal: ctx.signal });
+      const r = await spawnSubagent(ctx.session, def, input.task, { ...opts, signal: ctx.signal, ...(input.effort && effortChoices.includes(input.effort) ? { effort: input.effort } : {}) });
       const meta = { agentPath: r.agentPath, sessionId: r.sessionId, status: r.status, usage: r.usage, spillPath: r.spillPath, fork: r.fork, started: r.started };
       if (!r.started) return { content: r.reason ?? 'subagent was not started', isError: true, meta };
       const label = r.agentPath[r.agentPath.length - 1];
