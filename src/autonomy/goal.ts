@@ -63,8 +63,7 @@ export function similar(a: string, b: string): number {
   return inter / (A.size + B.size - inter);
 }
 
-function resolvedStop(st: GoalState): { reason: string; status: 'completed' | 'blocked' | 'impossible' } {
-  if (st.status === 'complete') return { reason: 'goal verified complete', status: 'completed' };
+function resolvedStop(st: GoalState): { reason: string; status: 'blocked' | 'impossible' } {
   return { reason: `${st.status}: ${st.resolution ?? ''}`.trim(), status: st.status === 'blocked' ? 'blocked' : 'impossible' };
 }
 
@@ -73,8 +72,13 @@ export function goalTracker(opts: GoalOptions): HarnessPlugin {
   const minChars = opts.minJustificationChars ?? 40;
   const maxCont = opts.maxContinuations ?? 30;
   const maxIdle = opts.maxIdleContinuations ?? 3;
-  let idleContinuations = 0;
-  let lastWasContinuation = false;
+  // Per session: one plugin instance may be reused across sessions (e.g. outer-loop episodes).
+  const runtime = new WeakMap<SessionHandle, { idleContinuations: number; lastWasContinuation: boolean; changedSinceVerified: boolean }>();
+  const rt = (session: SessionHandle) => {
+    let r = runtime.get(session);
+    if (!r) runtime.set(session, (r = { idleContinuations: 0, lastWasContinuation: false, changedSinceVerified: false }));
+    return r;
+  };
 
   const state = (session: SessionHandle): GoalState => {
     let st = getGoal(session);
@@ -83,6 +87,20 @@ export function goalTracker(opts: GoalOptions): HarnessPlugin {
       session.state.set(KEY, st);
     }
     return st;
+  };
+
+  /** Completion was verified, but the workspace may have changed since: re-check before accepting the stop. */
+  const reverify = async (session: SessionHandle, finalText: string): Promise<string | undefined> => {
+    const st = state(session);
+    const r = rt(session);
+    if (st.status !== 'complete' || !r.changedSinceVerified || !opts.verifiers?.length) return;
+    r.changedSinceVerified = false;
+    const results = await runVerifiers(opts.verifiers, { env: session.config.env, session, finalText, signal: undefined });
+    const failed = results.filter((x) => !x.pass);
+    if (!failed.length) return;
+    st.status = 'active';
+    st.resolvedTurn = undefined;
+    return formatFailures(failed, results, st.completionAttempts, maxCont, 'Changes made after completion was verified broke verification. The objective is active again: fix this, then call update_goal(status="complete") again.');
   };
 
   const tool = defineTool<{ status: 'complete' | 'blocked' | 'impossible'; summary: string; evidence?: string[] }>({
@@ -153,34 +171,66 @@ export function goalTracker(opts: GoalOptions): HarnessPlugin {
     ],
     hooks: [
       {
+        event: 'tool.result',
+        name: 'goal:track-changes',
+        priority: 400,
+        handler: ({ payload, session }) => {
+          const { call, result } = payload;
+          if (call.name === 'update_goal' || state(session).status !== 'complete') return;
+          if ((result.meta?.filesChanged as unknown[] | undefined)?.length || call.tool?.annotations?.readOnly !== true) rt(session).changedSinceVerified = true;
+        },
+      },
+      {
         event: 'turn.end',
         name: 'goal:idle',
         priority: 400,
-        handler: ({ payload, session }) => {
+        handler: async ({ payload, session }) => {
           const st = state(session);
+          const r = rt(session);
           // After resolution the agent may write its summary; don't let it keep working indefinitely.
-          if (st.status !== 'active' && st.resolvedTurn !== undefined && payload.turn - st.resolvedTurn >= 3) return { stopSession: resolvedStop(st) };
-          if (!lastWasContinuation) return;
-          if (payload.toolCalls === 0) idleContinuations++;
-          else idleContinuations = 0;
+          if (st.status !== 'active' && st.resolvedTurn !== undefined && payload.turn - st.resolvedTurn >= 3) {
+            // Completion only ends the run through the stop hooks (re-verification, stop gates), never from here.
+            if (st.status !== 'complete') return { stopSession: resolvedStop(st) };
+            const failure = await reverify(session, '');
+            if (failure) return { addContext: failure };
+            if (payload.turn - st.resolvedTurn === 3) return { addContext: 'The goal is already verified complete. Stop calling tools and reply with your brief final summary now.' };
+            return;
+          }
+          if (!r.lastWasContinuation) return;
+          if (payload.toolCalls === 0) r.idleContinuations++;
+          else r.idleContinuations = 0;
         },
       },
       {
         event: 'stop',
         name: 'goal:continue',
         priority: 400,
-        handler: ({ session }) => {
+        handler: async ({ payload, session }) => {
           const st = state(session);
+          const r = rt(session);
+          const failure = await reverify(session, payload.finalText);
+          // Verified complete: let later stop hooks (e.g. a stop gate) still have their say.
+          if (st.status === 'complete') return;
           if (st.status !== 'active') return { stopSession: resolvedStop(st) };
-          if (session.state.get('budget.wrapUp')) return;
-          if (idleContinuations >= maxIdle) {
-            return { stopSession: { reason: `goal still active but ${idleContinuations} continuation turns made no tool calls`, status: 'stuck' } };
+          if (session.state.get('budget.wrapUp')) {
+            // No more turns to fix anything: verify once, and never report an unverified goal as completed.
+            const results = !failure && opts.verifiers?.length ? await runVerifiers(opts.verifiers, { env: session.config.env, session, finalText: payload.finalText, signal: undefined }) : [];
+            if (results.length && results.every((x) => x.pass)) {
+              st.status = 'complete';
+              st.resolvedTurn = session.turn;
+              return;
+            }
+            return { stopSession: { reason: 'budget exhausted before the goal was verified complete', status: 'budget_exceeded' } };
+          }
+          if (r.idleContinuations >= maxIdle) {
+            return { stopSession: { reason: `goal still active but ${r.idleContinuations} continuation turns made no tool calls`, status: 'stuck' } };
           }
           if (st.continuations >= maxCont) {
             return { stopSession: { reason: `goal not verified after ${maxCont} continuations`, status: 'unverified' } };
           }
           st.continuations++;
-          lastWasContinuation = true;
+          r.lastWasContinuation = true;
+          if (failure) return { decision: 'block', reason: failure };
           return {
             decision: 'block',
             reason: `The objective is still active (continuation ${st.continuations}/${maxCont}).\n\n${CONTINUATION.text}\n\n${COMPLETION_AUDIT.text}\n\nWhen the audit passes, call update_goal(status="complete") with evidence.`,

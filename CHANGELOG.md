@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- A budget wrap-up no longer skips verification. `stopGate` runs its checks once without blocking and ends the run as `budget_exceeded` when they fail. `goalTracker` ends an unverified active goal as `budget_exceeded` instead of `completed`.
+- A `goalTracker` without verifiers no longer stops the stop hooks after `update_goal(complete)`, so a `stopGate` configured alongside it still runs. A resolved-complete goal is no longer force-stopped as `completed` three turns after the claim; the agent gets a reminder, and only the stop hooks can end the run.
+- `goalTracker` runs its verifiers again at stop when tools that may change the workspace ran after a verified `update_goal(complete)`. If they fail, the goal becomes active again.
+- `stuckDetector` no longer reports `repeat` for identical calls separated by real file changes, such as edit → `npm test` → edit → `npm test`. It now detects a revert to a file's original content (A→B→A).
+- `stopGate`, `goalTracker`, `stuckDetector`, `autoContinue`, `emptyTurnGuard` and `budgetGovernor` keep their counters per session, so reusing one plugin instance across sessions (for example the outer loop's `plugins`) no longer carries block counts, cooldowns or nudge limits into the next session.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

@@ -313,3 +313,131 @@ test('fileVerifier', async () => {
   assert.equal((await fileVerifier({ mustExist: ['out.md'], contains: [{ path: 'out.md', pattern: 'result: \\d+' }] }).verify({ env })).pass, true);
   assert.equal((await fileVerifier({ mustNotExist: ['out.md'] }).verify({ env })).pass, false);
 });
+
+const stuckEvents = (out: Array<{ signal: string; step: string }>) => (e: AgentEvent) => {
+  if (e.type === 'custom' && e.name === 'stuck') out.push(e.data as { signal: string; step: string });
+};
+
+test('budget wrap-up verifies once and never reports completed while verifiers fail', async () => {
+  const env = new MemoryEnvironment();
+  let runs = 0;
+  const never = customVerifier('never', async () => (runs++, false));
+  const r = await runAgent({ provider: new ScriptedProvider([{ text: 'all done, trust me' }], { onExhausted: 'repeat-last' }), model: 't', env, plugins: [stopGate({ verifiers: [never] }), budgetGovernor({ maxTurns: 1 })] }, 'go');
+  assert.equal(r.status, 'budget_exceeded');
+  assert.equal(runs, 1);
+  const passing = customVerifier('ok', async () => true);
+  const r2 = await runAgent({ provider: new ScriptedProvider([{ text: 'done' }]), model: 't', env, plugins: [stopGate({ verifiers: [passing] }), budgetGovernor({ maxTurns: 1 })] }, 'go');
+  assert.equal(r2.status, 'completed');
+
+  const r3 = await runAgent({ provider: new ScriptedProvider([{ text: 'done' }], { onExhausted: 'repeat-last' }), model: 't', env, plugins: [goalTracker({ objective: 'x', verifiers: [never] }), budgetGovernor({ maxTurns: 1 })] }, 'go');
+  assert.equal(r3.status, 'budget_exceeded');
+  const r4 = await runAgent({ provider: new ScriptedProvider([{ text: 'done' }], { onExhausted: 'repeat-last' }), model: 't', env, plugins: [goalTracker({ objective: 'x' }), budgetGovernor({ maxTurns: 1 })] }, 'go');
+  assert.equal(r4.status, 'budget_exceeded', 'an unclaimed goal without verifiers is not complete');
+  const r5 = await runAgent({ provider: new ScriptedProvider([{ text: 'done' }]), model: 't', env, plugins: [goalTracker({ objective: 'x', verifiers: [passing] }), budgetGovernor({ maxTurns: 1 })] }, 'go');
+  assert.equal(r5.status, 'completed');
+});
+
+test('goalTracker without verifiers does not bypass a co-configured stopGate', async () => {
+  const env = new MemoryEnvironment();
+  let gateRuns = 0;
+  const never = customVerifier('never', async () => (gateRuns++, false));
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done' } }] }, { text: 'Summary: done.' }], { onExhausted: 'repeat-last' });
+  const r = await runAgent({ provider, model: 't', env, plugins: [goalTracker({ objective: 'x' }), stopGate({ verifiers: [never], maxBlocks: 2 })] }, 'go');
+  assert.equal(r.status, 'unverified');
+  assert.equal(gateRuns, 3);
+  // Nor does it force-stop as completed when the agent keeps working after the claim: only the stop hooks end it.
+  const busy = new ScriptedProvider([{ toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done' } }] }, { toolCalls: [{ name: 'ls', input: {} }] }], { onExhausted: 'repeat-last' });
+  const r2 = await runAgent({ provider: busy, model: 't', env, tools: fsTools(), maxTurns: 8, plugins: [goalTracker({ objective: 'x' }), stopGate({ verifiers: [never] })] }, 'go');
+  assert.equal(r2.status, 'max_turns');
+  assert.match(JSON.stringify(busy.requests.at(-1)!.messages), /already verified complete/);
+});
+
+test('goalTracker re-verifies at stop when the workspace changed after verified completion', async () => {
+  const v = fileVerifier({ name: 'impl', contains: [{ path: 'impl.ts', pattern: 'ok = true' }] });
+  const tamper = (sameTurn: boolean) => {
+    const breakIt = { name: 'write', input: { path: 'impl.ts', content: 'export const ok = false;\n' } };
+    const claim = { name: 'update_goal', input: { status: 'complete', summary: 'done' } };
+    const read = { name: 'read', input: { path: 'impl.ts' } };
+    return new ScriptedProvider(
+      sameTurn ? [{ toolCalls: [read, claim, breakIt] }, { text: 'Summary: done.' }] : [{ toolCalls: [read, claim] }, { toolCalls: [breakIt] }, { text: 'Summary: done.' }],
+      { onExhausted: 'repeat-last' },
+    );
+  };
+  for (const sameTurn of [true, false]) {
+    const env = new MemoryEnvironment({ 'impl.ts': 'export const ok = true;\n' });
+    const provider = tamper(sameTurn);
+    const r = await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [goalTracker({ objective: 'x', verifiers: [v] })] }, 'go');
+    assert.notEqual(r.status, 'completed', `sameTurn=${sameTurn}`);
+    assert.match(JSON.stringify(provider.requests.map((q) => q.messages.at(-1))), /after completion was verified broke verification/);
+  }
+  // Changes that keep verification green still complete, and only re-run the verifier once at stop.
+  let runs = 0;
+  const counted = customVerifier('counted', async () => (runs++, true));
+  const env = new MemoryEnvironment();
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: 'update_goal', input: { status: 'complete', summary: 'done' } }] }, { toolCalls: [{ name: 'write', input: { path: 'notes.md', content: 'n' } }] }, { text: 'Summary: done.' }]);
+  const r = await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [goalTracker({ objective: 'x', verifiers: [counted] })] }, 'go');
+  assert.equal(r.status, 'completed');
+  assert.equal(runs, 2);
+});
+
+test('stuckDetector: repeated test runs separated by real edits are not a repeat loop', async () => {
+  const env = new MemoryEnvironment({ 'src.ts': 'v0\n' }).onExec(() => ({ exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 }));
+  const step = (i: number) => [
+    { toolCalls: [{ name: 'edit', input: { path: 'src.ts', old_string: `v${i}`, new_string: `v${i + 1}` } }] },
+    { toolCalls: [{ name: 'bash', input: { command: 'npm test' } }] },
+  ];
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: 'read', input: { path: 'src.ts' } }] }, ...step(0), ...step(1), ...step(2), { text: 'done' }]);
+  const found: Array<{ signal: string; step: string }> = [];
+  await runAgent({ provider, model: 't', env, tools: [...fsTools(), bashTool()], plugins: [stuckDetector()], sinks: [stuckEvents(found)] }, 'go');
+  assert.deepEqual(found, []);
+
+  // Rewriting a file with identical content is not progress: the identical calls still count.
+  const env2 = new MemoryEnvironment({ 'a.txt': 'same' });
+  const p2 = new ScriptedProvider([{ toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] }, ...Array.from({ length: 3 }, () => ({ toolCalls: [{ name: 'write', input: { path: 'a.txt', content: 'same' } }] })), { text: 'done' }]);
+  const found2: Array<{ signal: string; step: string }> = [];
+  await runAgent({ provider: p2, model: 't', env: env2, tools: fsTools(), plugins: [stuckDetector()], sinks: [stuckEvents(found2)] }, 'go');
+  assert.deepEqual(found2.map((s) => s.signal), ['repeat']);
+});
+
+test('stuckDetector detects a revert to the original content (A→B→A)', async () => {
+  const env = new MemoryEnvironment({ 'src.ts': 'A\n' });
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'read', input: { path: 'src.ts' } }] },
+    { toolCalls: [{ name: 'edit', input: { path: 'src.ts', old_string: 'A', new_string: 'B' } }] },
+    { toolCalls: [{ name: 'edit', input: { path: 'src.ts', old_string: 'B', new_string: 'A' } }] },
+    { text: 'done' },
+  ]);
+  const found: Array<{ signal: string; step: string }> = [];
+  await runAgent({ provider, model: 't', env, tools: fsTools(), plugins: [stuckDetector()], sinks: [stuckEvents(found)] }, 'go');
+  assert.deepEqual(found.map((s) => s.signal), ['oscillation']);
+});
+
+test('autonomy plugins reused across sessions start each session fresh', async () => {
+  const env = new MemoryEnvironment({ x: '1' });
+  let pass = false;
+  const gate = stopGate({ verifiers: [customVerifier('v', async () => pass)], maxBlocks: 2 });
+  const r1 = await runAgent({ provider: new ScriptedProvider([{ text: 'done?' }], { onExhausted: 'repeat-last' }), model: 't', env, plugins: [gate] }, 'ep1');
+  assert.equal(r1.status, 'unverified');
+  let n = 0;
+  const p2 = new ScriptedProvider([() => ((n++, n === 2 && (pass = true)), { text: 'done?' })], { onExhausted: 'repeat-last' });
+  const r2 = await runAgent({ provider: p2, model: 't', env, plugins: [gate] }, 'ep2');
+  assert.equal(r2.status, 'completed', 'the second session gets its own block budget');
+
+  const det = stuckDetector({ repeatThreshold: 3 });
+  const loop = () => new ScriptedProvider([...Array.from({ length: 12 }, () => ({ toolCalls: [{ name: 'read', input: { path: 'x' } }] })), { text: 'done' }]);
+  const steps: string[][] = [];
+  for (const prompt of ['a', 'b']) {
+    const found: Array<{ signal: string; step: string }> = [];
+    await runAgent({ provider: loop(), model: 't', env, tools: fsTools(), plugins: [det], sinks: [stuckEvents(found)] }, prompt);
+    steps.push(found.map((s) => s.step));
+  }
+  assert.deepEqual(steps[1], steps[0]);
+  assert.ok(steps[0].length > 0);
+
+  const cont = autoContinue({ maxNudges: 1 });
+  for (const prompt of ['a', 'b']) {
+    const provider = new ScriptedProvider([{ text: 'Should I continue?' }, { text: 'Finished.' }]);
+    await runAgent({ provider, model: 't', env, plugins: [cont] }, prompt);
+    assert.equal(provider.callCount, 2, `session ${prompt} was nudged`);
+  }
+});

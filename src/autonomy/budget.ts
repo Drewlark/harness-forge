@@ -87,17 +87,19 @@ export interface BudgetGovernorOptions extends BudgetLimits {
 export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
   const pool = opts.pool ?? new BudgetPool(opts);
   const warnAt = [...(opts.warnAt ?? [0.5, 0.8])].sort();
-  const warned = new Set<number>();
   const grace = opts.graceTurns ?? 1;
-  let wrapUpTurn: number | null = null;
+  // Per session (the pool itself may be shared on purpose): warnings and the wrap-up turn belong to one session.
+  const sessions = new WeakMap<SessionHandle, { warned: Set<number>; wrapUpTurn: number | null }>();
   const visible = opts.visibleToAgent ?? true;
 
   const check = (session: SessionHandle, phase: 'model' | 'tool' | 'turn') => {
     const w = pool.worst();
     if (!w) return;
+    let st = sessions.get(session);
+    if (!st) sessions.set(session, (st = { warned: new Set(), wrapUpTurn: null }));
     if (w.ratio >= 1) {
-      if (wrapUpTurn === null) {
-        wrapUpTurn = session.turn;
+      if (st.wrapUpTurn === null) {
+        st.wrapUpTurn = session.turn;
         emitBudget(session, 'exhausted', w);
         session.state.set('budget.wrapUp', true);
         return {
@@ -105,7 +107,7 @@ export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
         };
       }
       // The model must get to respond to the wrap-up message: at turn.start the grace turn hasn't happened yet.
-      const elapsed = session.turn - wrapUpTurn;
+      const elapsed = session.turn - st.wrapUpTurn;
       if (phase === 'turn' ? elapsed > grace : elapsed >= grace) {
         emitBudget(session, 'stop', w);
         return { stopSession: { reason: `budget exhausted: ${w.dimension} ${Math.round(w.used)}/${w.limit}`, status: 'budget_exceeded' as const } };
@@ -113,8 +115,8 @@ export function budgetGovernor(opts: BudgetGovernorOptions): HarnessPlugin {
       return;
     }
     for (const t of warnAt) {
-      if (w.ratio >= t && !warned.has(t)) {
-        warned.add(t);
+      if (w.ratio >= t && !st.warned.has(t)) {
+        st.warned.add(t);
         if (!visible) return;
         emitBudget(session, 'warning', w);
         return { addContext: `Budget check: ${Math.round(w.ratio * 100)}% of ${w.dimension} used (${pool.describe()}). ${t >= 0.8 ? 'Prioritize the most important remaining work and plan to finish soon.' : 'Stay focused on the core task.'}` };

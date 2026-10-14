@@ -6,7 +6,7 @@
  * the stop and feed back exactly what failed. Bounded by maxBlocks so a task
  * that genuinely cannot pass doesn't loop forever.
  */
-import type { HarnessPlugin, RunStatus } from '../core/types.ts';
+import type { HarnessPlugin, RunStatus, SessionHandle } from '../core/types.ts';
 import { runVerifiers, type VerificationResult, type Verifier } from './verifiers.ts';
 
 export interface StopGateOptions {
@@ -18,7 +18,10 @@ export interface StopGateOptions {
   mode?: 'all' | 'fail-fast';
   /** Extra instruction appended to failure feedback. */
   guidance?: string;
-  /** Skip the gate when the session is wrapping up due to budget exhaustion. Default true. */
+  /**
+   * During a budget wrap-up, verify once without blocking: a failure ends the run as 'budget_exceeded'
+   * instead of asking for more work. Default true. Completion is never reported without passing checks.
+   */
   respectBudgetWrapUp?: boolean;
 }
 
@@ -26,7 +29,8 @@ export const GATE_STATE = 'stopGate.lastResults';
 
 export function stopGate(opts: StopGateOptions): HarnessPlugin {
   const maxBlocks = opts.maxBlocks ?? 8;
-  let blocks = 0;
+  // Per session: one plugin instance may be reused across sessions (e.g. outer-loop episodes).
+  const blockCounts = new WeakMap<SessionHandle, number>();
   const guidance =
     opts.guidance ??
     'Fix the underlying problems. Do not weaken, skip, or delete checks/tests to make them pass, and do not claim success without evidence. When everything passes, finish with a concise summary.';
@@ -45,19 +49,22 @@ export function stopGate(opts: StopGateOptions): HarnessPlugin {
         name: 'stop-gate',
         priority: 500,
         handler: async ({ payload, session }) => {
-          if ((opts.respectBudgetWrapUp ?? true) && session.state.get('budget.wrapUp')) return;
+          const blocks = blockCounts.get(session) ?? 0;
           const results = await runVerifiers(opts.verifiers, { env: session.config.env, session, finalText: payload.finalText, signal: undefined }, opts.mode ?? 'fail-fast');
           session.state.set(GATE_STATE, results);
           const failed = results.filter((r) => !r.pass);
           session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'stop-gate', data: { results, blocks } });
           if (!failed.length) return;
+          if ((opts.respectBudgetWrapUp ?? true) && session.state.get('budget.wrapUp')) {
+            return { stopSession: { reason: `budget exhausted with verification failing: ${failed.map((f) => f.name).join(', ')}`, status: 'budget_exceeded' } };
+          }
           if (blocks >= maxBlocks) {
             if ((opts.onExhausted ?? 'unverified') === 'allow') return;
             const status: RunStatus = 'unverified';
             return { stopSession: { reason: `verification still failing after ${blocks} attempts: ${failed.map((f) => f.name).join(', ')}`, status } };
           }
-          blocks++;
-          return { decision: 'block', reason: formatFailures(failed, results, blocks, maxBlocks, guidance) };
+          blockCounts.set(session, blocks + 1);
+          return { decision: 'block', reason: formatFailures(failed, results, blocks + 1, maxBlocks, guidance) };
         },
       },
     ],
