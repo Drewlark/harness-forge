@@ -181,10 +181,11 @@ test('shell: file-reading read-only programs report read targets', () => {
     assert.ok(A(c).readTargets.includes('.env'), c);
   }
   assert.deepEqual(A('jq .name package.json').readTargets, ['package.json'], 'jq filter is not a file');
+});
+
 // Found by agents in the harness-forge research-market experiment (exchange-1, C203/C206/C198/C201/C199).
 const OPTS = { cwd: '/workspace', home: '/home/u' };
 const ids = (cmd: string) => analyzeShell(cmd, OPTS).findings.map((f) => f.id);
-});
 
 test('shell: package runners and docker run expose the program they run', () => {
   for (const cmd of ['npx cdk destroy --force', 'npx --yes cdk destroy', 'bunx cdk destroy', 'pnpm dlx cdk destroy', 'npm exec cdk destroy', 'uvx pulumi destroy --yes']) {
