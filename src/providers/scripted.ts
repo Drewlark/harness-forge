@@ -26,7 +26,8 @@ export function literalToResponse(step: ScriptStepLiteral, req: ModelRequest): M
   const content: ContentPart[] = [];
   if (step.text) content.push({ type: 'text', text: step.text });
   for (const c of step.toolCalls ?? []) content.push({ type: 'tool_call', id: c.id ?? newId('call'), name: c.name, input: c.input });
-  const inputTokens = estimateMessageTokens(req.messages);
+  // Like a real server, count the system prompt and tool schemas as input too.
+  const inputTokens = estimateMessageTokens(req.messages) + Math.ceil((JSON.stringify(req.system ?? []).length + JSON.stringify(req.tools ?? []).length) / 3.5);
   return {
     id: newId('msg'),
     model: req.model,

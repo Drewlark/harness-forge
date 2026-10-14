@@ -48,6 +48,11 @@ export interface HarnessSpec {
      * openai-compatible only.
      */
     contextWindow?: number;
+    /**
+     * Wall-clock limit for one model call (providers/resilience). The 15-minute default suits
+     * hosted APIs; a dense model on a laptop at ~10 tok/s needs longer for long thinking turns.
+     */
+    callTimeoutMs?: number;
   };
   environment: {
     kind: 'local' | 'memory' | 'seatbelt' | 'bwrap' | 'docker' | 'worktree' | 'auto';
@@ -101,6 +106,7 @@ export function validateSpec(spec: HarnessSpec): string[] {
     if (!Number.isInteger(spec.model.contextWindow) || spec.model.contextWindow < 1024) problems.push('model.contextWindow must be an integer ≥ 1024');
     else if (spec.model.provider !== 'openai-compatible') problems.push('model.contextWindow is only supported for provider openai-compatible');
   }
+  if (spec.model?.callTimeoutMs !== undefined && !(Number.isFinite(spec.model.callTimeoutMs) && spec.model.callTimeoutMs >= 1000)) problems.push('model.callTimeoutMs must be a number ≥ 1000');
   if (!spec.environment?.kind) problems.push('environment.kind is required');
   if (!spec.tools?.preset) problems.push('tools.preset is required');
   const names = new Set((spec.verifiers ?? []).map((v) => v.name));

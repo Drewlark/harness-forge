@@ -148,13 +148,18 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     if (this.opts.stream ?? false) {
       const stream = await client.chat.completions.create({ ...body, stream: true, stream_options: { include_usage: true } }, reqOpts);
-      const acc: { content: string; toolCalls: Record<number, { id: string; name: string; args: string }>; finish?: string } = { content: '', toolCalls: {} };
+      const acc: { content: string; reasoning: string; toolCalls: Record<number, { id: string; name: string; args: string }>; finish?: string } = { content: '', reasoning: '', toolCalls: {} };
       for await (const chunk of stream) {
         id ??= chunk.id;
         model = chunk.model ?? model;
         if (chunk.usage) usage = chunk.usage;
         const d = chunk.choices?.[0]?.delta;
         if (!d) continue;
+        const r = d.reasoning_content ?? d.reasoning;
+        if (r) {
+          acc.reasoning += r;
+          opts.onEvent?.({ type: 'thinking_delta', text: r });
+        }
         if (d.content) {
           acc.content += d.content;
           opts.onEvent?.({ type: 'text_delta', text: d.content });
@@ -174,6 +179,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         finish_reason: acc.finish,
         message: {
           content: acc.content,
+          reasoning_content: acc.reasoning,
           tool_calls: Object.values(acc.toolCalls).map((t) => ({ id: t.id, function: { name: t.name, arguments: t.args } })),
         },
       };
@@ -187,7 +193,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     const content: ContentPart[] = [];
     const msg = choice?.message ?? {};
-    if (msg.reasoning_content) content.push({ type: 'thinking', text: msg.reasoning_content });
+    // vLLM, DeepSeek and llama.cpp name it reasoning_content; Ollama and OpenRouter name it reasoning.
+    const reasoning = msg.reasoning_content || msg.reasoning;
+    if (typeof reasoning === 'string' && reasoning) content.push({ type: 'thinking', text: reasoning });
     if (msg.content) content.push({ type: 'text', text: msg.content });
     for (const tc of msg.tool_calls ?? []) {
       let input: unknown = {};
@@ -203,7 +211,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       id,
       model,
       content,
-      stopReason: hasTools ? 'tool_use' : mapFinish(choice?.finish_reason),
+      // finish_reason=length with tool calls means the arguments were cut off: report max_tokens so the loop doesn't execute them.
+      stopReason: hasTools && choice?.finish_reason !== 'length' ? 'tool_use' : mapFinish(choice?.finish_reason),
       usage: {
         inputTokens: (usage?.prompt_tokens ?? 0) - (usage?.prompt_tokens_details?.cached_tokens ?? 0),
         outputTokens: usage?.completion_tokens ?? 0,
