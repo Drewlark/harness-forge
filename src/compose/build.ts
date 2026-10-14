@@ -26,7 +26,7 @@ import { budgetGovernor, BudgetPool } from '../autonomy/budget.ts';
 import { denyAndContinue, modelApprover } from '../autonomy/human.ts';
 import { jsonlJournal } from '../autonomy/journal.ts';
 import { defaultEpisodePrompt, featureListTaskSource, markdownTaskSource, runOuterLoop, type OuterLoopResult } from '../autonomy/outer-loop.ts';
-import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext } from '../context/strategies.ts';
+import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext, cacheAwareContext } from '../context/strategies.ts';
 import { profileFor, type ModelProfile } from './profiles.ts';
 import { getComponent, type BuildContext, type ComponentOutput } from './registry.ts';
 import { EXTRA_TOOLS } from './tool-registry.ts';
@@ -261,6 +261,10 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
       case 'anthropic-native':
         providerOptions = mergeProviderOptions(providerOptions, anthropicNativeContext(w).providerOptions);
         break;
+    }
+    if (context && c.cacheTtlSeconds) {
+      context = cacheAwareContext(context, { ttlMs: c.cacheTtlSeconds * 1000, profile: w.profile });
+      used.push('context/cache-aware');
     }
     used.push(`context/${c.strategy}`);
   }

@@ -231,3 +231,45 @@ test('a context_overflow response with tool calls answers them before transition
   assert.deepEqual(validateTranscript(summaryReq.messages), []);
   assert.match(JSON.stringify(summaryReq.messages.at(-2)!.content), /not executed/);
 });
+test('cacheAwareContext acts early only when the prompt cache has already expired', async () => {
+  const { cacheAwareContext } = await import('../src/context/strategies.ts');
+  const profile = { window: 100_000, preRotTokens: 40_000, maskAt: 0.5, compactAt: 1, hardAt: 0.9 };
+  const mask = thresholds(contextProfile('x', 100_000, profile)).mask; // 20k
+  const seen: number[] = [];
+  const inner = { name: 'stub', maybeTransition: async (s: any) => (seen.push(s.estimatedTokens), s.estimatedTokens >= mask ? { seed: [], reason: 'masked' } : null) };
+  let clock = 0;
+  const ca = cacheAwareContext(inner, { ttlMs: 300_000, profile, now: () => clock });
+  const session: any = { model: 'x', turn: 1 };
+  const st = (tokens: number, force?: string): any => ({ epoch: 0, messages: [], estimatedTokens: tokens, contextWindow: 100_000, force });
+
+  assert.equal(await ca.maybeTransition(st(15_000), session), null, 'first request: no idle gap');
+  clock += 60_000;
+  assert.equal(await ca.maybeTransition(st(15_000), session), null, 'warm cache: unchanged behaviour');
+  assert.equal(seen.at(-1), 15_000);
+  clock += 400_000;
+  const r = await ca.maybeTransition(st(15_000), session);
+  assert.match(r!.reason, /prompt cache already expired \(idle 400 s > 300 s TTL\), so acting early: masked/);
+  assert.equal(seen.at(-1), mask, 'inner asked to act as at the mask threshold');
+  assert.equal(ca.stats.early, 1);
+  clock += 400_000;
+  assert.equal(await ca.maybeTransition(st(5_000), session), null, 'too small to be worth it even when cold');
+  assert.equal(seen.at(-1), 5_000);
+  clock += 400_000;
+  await ca.maybeTransition(st(30_000), session);
+  assert.equal(seen.at(-1), 30_000, 'already past the threshold: inner decides as usual');
+  clock += 400_000;
+  await ca.maybeTransition(st(15_000, 'overflow'), session);
+  assert.equal(seen.at(-1), 15_000, 'forced transitions pass through untouched');
+  assert.equal(ca.stats.early, 1);
+});
+
+test('spec context.cacheTtlSeconds wraps the strategy and is validated', async () => {
+  const { buildHarness } = await import('../src/compose/build.ts');
+  const { validateSpec } = await import('../src/compose/spec.ts');
+  const spec: any = { name: 's', model: { provider: 'scripted', model: 'x' }, environment: { kind: 'memory' }, tools: { preset: 'coding' }, components: [], context: { strategy: 'escalating', cacheTtlSeconds: 300 } };
+  const h = await buildHarness(spec, { provider: new ScriptedProvider([{ text: 'ok' }]) });
+  assert.ok(h.components.includes('context/cache-aware'));
+  assert.match(String((h.config.context as any)?.name), /^cache-aware\(escalating\)$/);
+  await h.dispose();
+  assert.ok(validateSpec({ ...spec, context: { strategy: 'mask', cacheTtlSeconds: 0 } }).some((p: string) => /cacheTtlSeconds/.test(p)));
+});
