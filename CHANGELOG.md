@@ -5,6 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Fixed
+- Failure analysis no longer reports the edit→verify loop as `step_repetition`: an identical call counts as a repeat only when no workspace change happened in between, and a first-level stuck nudge is not evidence. Labels on passing trials (`includePassing`) are reported as process smells in their own table instead of being divided by the failed-trial count (which printed shares like 1200%).
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 
 ### Added
