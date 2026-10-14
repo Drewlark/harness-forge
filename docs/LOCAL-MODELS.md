@@ -21,6 +21,10 @@ hforge init autonomous-coding \
   - When less than a quarter of the window remains for the reply, the session starts a new epoch.
 - This matters more locally than on hosted APIs. When the window fills mid-reply, Ollama and llama.cpp do not stop: they drop the oldest tokens and keep generating. A thinking model can then run until something kills it.
 
+**Streaming.**
+- Without streaming, Ollama sends response headers only when generation ends. Node's `fetch` gives up after 300 s with no headers (`UND_ERR_HEADERS_TIMEOUT`), and the OpenAI SDK retries from scratch. Every model call longer than 5 minutes fails, three times.
+- `createProvider` therefore streams by default for local base URLs (`model.stream` overrides). If you build `OpenAICompatibleProvider` yourself, pass `stream: true`.
+
 **Per-call timeout (`--call-timeout-minutes`).**
 - `providers/resilience` aborts a single model call after 15 minutes by default, which suits hosted APIs.
 - A dense 27B model at about 11 tok/s produces only about 10k tokens in 15 minutes, and a long thinking turn can exceed that.
@@ -56,9 +60,11 @@ The suite is [`examples/js-maintenance-suite`](../examples/js-maintenance-suite)
 
 - **Qwen** wrote correct code in all 16 trials. Four of them did not finish:
   - Two hit the 30-minute trial limit.
-  - Two ended exactly 900 s into a single model call, the old 15-minute default. The prompt had filled about 60% of the window, and the reply ran past the window's end. Output fitting now prevents that.
+  - Two ended exactly 900 s into a single model call, the old 15-minute default. This was first blamed on context overflow. The actual cause was the 300 s headers timeout above: three non-streamed attempts of 300 s each. Ollama's log shows 14 such dead calls in this run, about 70 minutes.
 - **Gemma** used about twice the output tokens and finished in about half the time. Its one failure was a premature claim of success on a concurrency task that its visible check did not cover.
 - **Significance.** With 8 tasks, a paired difference below about 25 percentage points can't be detected at 80% power, so the two models are not distinguishable on accuracy here.
+
+**Re-run on the fixed build (output fitting, call-timeout handling; no streaming yet).** Qwen again passed 16/16, but 6 trials hit the 30-minute limit, against 2 before. Every one of the 6 went through a compaction, and none of the 10 trials that finished did. The log shows 8 more dead 5-minute calls, about 40 minutes. Turns that appeared to take 650–1,100 s for under 2k output tokens were 300 s failures followed by a retry. Measured directly on the same machine: cold prefill about 200 tok/s (a 12k prompt in 60 s, or 0.25 s when cached), decode about 9–11 tok/s. With streaming, a 4,000-token reply completes in 412 s; without it, the call fails at 302 s.
 
 ### Does the harness help here? A minimal-vs-full ablation
 
@@ -71,4 +77,12 @@ The same Gemma model, suite and limits were run under the `minimal` blueprint: a
 
 - **Same outcome.** Accuracy was identical, and the same trial failed (`async-batch`, a premature claim of success). On these tasks the extra components cost about 2.2× the input tokens and bought nothing measurable. With 8 tasks the comparison can only detect gaps of about 25pp, so "no effect" means only that any effect is smaller than that.
 - **Why this matters.** The tasks are short and fit in a 16k window, which is where scaffolding should matter least. Components are hypotheses about what a model can't do on its own, and they should be measured on the tasks you actually run. Harder, longer tasks are where verification gates and context strategies are expected to pay off.
-- **A confound.** The harness cards for the two specs show they also differ in reasoning effort: `autonomous-coding` sends `effort: high` and `minimal` sends none. Gemma's output-token totals are close (185k vs 202k), so it probably thought at similar length in both, but the difference was not isolated. A clean ablation would hold effort fixed and remove one component at a time (`runAblation`).
+- **A confound, then removed.** The harness cards for the two specs showed they also differ in reasoning effort: `autonomous-coding` sends `effort: high` and `minimal` sends none. A third run, `minimal` with `effort: high`, holds effort fixed:
+
+| Harness | Effort | Hidden tests passed | Finished | Median time per task | Turns (mean) | Input tokens | Output tokens |
+|---|---|---|---|---|---|---|---|
+| `minimal` | (none) | 15/16 | 16/16 | 5m50s | 11.4 | 428k | 185k |
+| `minimal` | high | 15/16 | 14/16 | 5m06s | 11.1 | 418k | 183k |
+| `autonomous-coding` | high | 15/16 | 16/16 | 6m04s | 14.1 | 929k | 202k |
+
+  With effort equal, the result is unchanged: same accuracy, the same task failing, and the full harness spending about 2.2× the input tokens. The two unfinished `minimal`/high trials were a harness bug, not the model. Each time, Gemma spent its whole output budget reasoning, the provider replayed that turn as an assistant message with `content: null`, and Ollama rejected it (`400 invalid message content type: <nil>`). That is fixed in [#26](https://github.com/Drewlark/harness-forge/pull/26), which also replaces the "continue where you left off" nudge, because there is no visible output to continue after a reasoning-only cut-off.
