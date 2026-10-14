@@ -38,6 +38,13 @@ export interface HarnessSpec {
     maxTokens?: number;
     /** Cheaper model for side calls (judges, approvers, summaries, loop judge). */
     utilityModel?: string;
+    /**
+     * Stream responses (openai-compatible only). Defaults to true for local servers (localhost,
+     * 127.0.0.1, *.local, private addresses), false otherwise. Without streaming, a server such as
+     * Ollama sends no response headers until generation ends, and Node's fetch gives up after 300 s
+     * of waiting for headers — every slow local turn fails, and the SDK retries it from scratch.
+     */
+    stream?: boolean;
     /** Model profile id override (see compose/profiles.ts). */
     profile?: string;
   };

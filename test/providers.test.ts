@@ -155,3 +155,17 @@ test('middleware: retry on 529, no retry on 400, fallback, recorder, cache, rout
   const rr = await router((q) => (q.messages.length === 1 ? { provider: cheap, model: 'small' } : null))(req({ messages: [convo[0]] }), (q) => p.generate(q));
   assert.equal((rr.content[0] as any).text, 'cheap');
 });
+
+test('OpenAI-compatible: an undici headers timeout is reported with its cause and the fix', async () => {
+  const cause = Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' });
+  const fake = { chat: { completions: { create: async () => { throw Object.assign(new Error('Connection error.'), { cause: Object.assign(new TypeError('fetch failed'), { cause }) }); } } } };
+  await assert.rejects(new OpenAICompatibleProvider({ client: fake }).generate(req({ model: 'qwen' })), (e: any) => {
+    assert.match(e.message, /300 s fetch headersTimeout/);
+    assert.match(e.message, /model\.stream: true/);
+    assert.equal(e.code, 'UND_ERR_HEADERS_TIMEOUT');
+    return true;
+  });
+  // Other errors pass through untouched.
+  const other = new Error('boom');
+  await assert.rejects(new OpenAICompatibleProvider({ client: { chat: { completions: { create: async () => { throw other; } } } } }).generate(req({ model: 'q' })), (e) => e === other);
+});

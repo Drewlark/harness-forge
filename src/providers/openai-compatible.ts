@@ -138,6 +138,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async generate(req: ModelRequest, opts: GenerateOptions = {}): Promise<ModelResponse> {
+    try {
+      return await this.generateOnce(req, opts);
+    } catch (e) {
+      throw explainHeadersTimeout(e, this.opts.stream ?? false);
+    }
+  }
+
+  private async generateOnce(req: ModelRequest, opts: GenerateOptions): Promise<ModelResponse> {
     const client = await this.client();
     const body = this.toBody(req);
     const reqOpts = req.signal ? { signal: req.signal } : undefined;
@@ -213,4 +221,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
       raw: choice,
     };
   }
+}
+
+/**
+ * Node's fetch (undici) aborts a request that has received no response headers after 300 s
+ * (UND_ERR_HEADERS_TIMEOUT). A non-streamed call to a slow local model hits this on every long
+ * turn; the SDK reports it as a bare connection error and retries from scratch. Name the cause.
+ */
+function explainHeadersTimeout(e: unknown, streaming: boolean): unknown {
+  let cur: any = e;
+  for (let depth = 0; cur && depth < 5; depth++, cur = cur.cause) {
+    if (cur.code === 'UND_ERR_HEADERS_TIMEOUT') {
+      const hint = streaming ? '' : ' (non-streamed call: the server sends headers only when generation ends). Set model.stream: true (OpenAICompatibleProvider({ stream: true })) for slow or local models';
+      const err = new Error(`model call failed: no response headers within Node's 300 s fetch headersTimeout${hint}`);
+      (err as any).cause = e;
+      (err as any).code = 'UND_ERR_HEADERS_TIMEOUT';
+      return err;
+    }
+  }
+  return e;
 }
