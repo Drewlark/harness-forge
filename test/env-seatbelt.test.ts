@@ -1,6 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -123,6 +124,68 @@ describe('SeatbeltEnvironment (real sandbox-exec)', { skip }, () => {
       await env.dispose();
     }
     assert.equal(fs.existsSync(env.tmpDir), false, 'session tmp dir removed on dispose');
+  });
+
+  test('git metadata: normal git work succeeds, commondir/worktree-pointer redirection fails', async () => {
+    const ws = tmp();
+    const hostGit = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd: ws, encoding: 'utf8' });
+    hostGit('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(ws, 'a.txt'), 'a\n');
+    hostGit('add', 'a.txt');
+    hostGit('commit', '-qm', 'init');
+    const env = new SeatbeltEnvironment({ cwd: ws });
+    try {
+      const g = 'git -c user.name=t -c user.email=t@t -c commit.gpgsign=false';
+      const work = await env.exec(
+        [
+          `echo b > b.txt && git add b.txt && ${g} commit -qm b`,
+          `git checkout -qb feature && echo c > c.txt && git add c.txt && ${g} commit -qm c`,
+          `echo dirty >> a.txt && ${g} stash push -q -m hf-sandbox-test && git stash list | grep -c hf-sandbox-test && ${g} stash pop -q && git checkout -q -- a.txt`,
+          `git checkout -q main && ${g} merge -q --no-edit feature && git log --oneline | wc -l`,
+        ].join(' && '),
+      );
+      assert.equal(work.exitCode, 0, work.stderr);
+      assert.deepEqual(work.stdout.trim().split(/\s+/), ['1', '3']);
+
+      // Repointing the common dir at an agent-written config (core.fsmonitor runs on the host's next `git status`).
+      const attack = await env.exec(`mkdir -p evil && cp -R .git/objects .git/refs .git/HEAD evil/ && printf '[core]\\n\\tfsmonitor = "touch ${ws}/PWNED; false"\\n' > evil/config && printf '../evil\\n' > .git/commondir`);
+      assert.notEqual(attack.exitCode, 0);
+      assert.equal(fs.existsSync(path.join(ws, '.git/commondir')), false);
+      for (const p of ['.git/config.worktree', '.git/info/attributes', '.git/worktrees/x/commondir', '.git/modules/m/config']) {
+        const r = await env.exec(`mkdir -p "$(dirname ${p})"; echo x > ${p}`);
+        assert.notEqual(r.exitCode, 0, p);
+        assert.equal(fs.existsSync(path.join(ws, p)), false, p);
+      }
+      hostGit('status', '--short');
+      assert.equal(fs.existsSync(path.join(ws, 'PWNED')), false);
+    } finally {
+      await env.dispose();
+    }
+
+    // Linked worktree: its `.git` is a gitdir-pointer FILE and must not be rewritable.
+    const wt = path.join(tmp(), 'wt');
+    hostGit('worktree', 'add', '-q', wt);
+    const original = fs.readFileSync(path.join(wt, '.git'), 'utf8');
+    const wtEnv = new SeatbeltEnvironment({ cwd: wt });
+    try {
+      const r = await wtEnv.exec(`echo "gitdir: ${ws}/evil" > .git`);
+      assert.notEqual(r.exitCode, 0);
+      assert.equal((await wtEnv.exec('rm -f .git')).exitCode === 0, false);
+      assert.equal(fs.readFileSync(path.join(wt, '.git'), 'utf8'), original);
+    } finally {
+      await wtEnv.dispose();
+    }
+
+    // No repo at the root: the agent can't plant a `.git` file/dir there either.
+    const bare = tmp();
+    const bareEnv = new SeatbeltEnvironment({ cwd: bare });
+    try {
+      const r = await bareEnv.exec(`echo "gitdir: ${ws}/evil" > .git`);
+      assert.notEqual(r.exitCode, 0);
+      assert.equal(fs.existsSync(path.join(bare, '.git')), false);
+    } finally {
+      await bareEnv.dispose();
+    }
   });
 
   test('read policy: deny with nested allow re-open; read default deny', async () => {

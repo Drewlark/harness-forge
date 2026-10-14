@@ -115,13 +115,24 @@ function inPlaceFiles(argv: string[]): string[] {
   return files;
 }
 
-const READ_PROGRAMS = new Set(['cat', 'less', 'more', 'head', 'tail', 'base64', 'xxd', 'od', 'hexdump', 'strings', 'nl', 'bat', 'source', '.']);
+/**
+ * Programs whose operands are files they read. Every file-reading program in READ_ONLY must be
+ * here (or in the pattern-first branch below), or Read(path) deny rules never see its targets
+ * while the command is still auto-allowed as read-only.
+ */
+const READ_PROGRAMS = new Set([
+  'cat', 'less', 'more', 'head', 'tail', 'base64', 'xxd', 'od', 'hexdump', 'strings', 'nl', 'bat', 'source', '.', 'tac', 'rev', 'sort', 'uniq',
+  'cut', 'paste', 'column', 'fold', 'comm', 'cmp', 'diff', 'wc', 'md5sum', 'shasum', 'sha1sum', 'sha224sum', 'sha256sum', 'sha384sum', 'sha512sum',
+  'md5', 'cksum', 'b2sum',
+]);
+/** First operand is a pattern/filter, the rest are files. */
+const PATTERN_READ_PROGRAMS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'jq']);
 
 /** Files read via `<` redirects or read programs (best effort; for Read(path) rules). */
 export function readTargetsOf(sub: SimpleCommand): string[] {
   const t = sub.redirects.filter((r) => r.kind === 'read' || r.kind === 'readwrite').map((r) => r.target);
   if (READ_PROGRAMS.has(sub.program)) t.push(...operands(sub.argv));
-  else if (sub.program === 'grep' || sub.program === 'rg' || sub.program === 'egrep') t.push(...operands(sub.argv).slice(1));
+  else if (PATTERN_READ_PROGRAMS.has(sub.program)) t.push(...operands(sub.argv).slice(1));
   else if (sub.program === 'cp' || sub.program === 'scp' || sub.program === 'rsync') t.push(...operands(sub.argv).slice(0, -1));
   return t;
 }
@@ -198,8 +209,25 @@ function pipelineStages(a: ShellAnalysis, sub: SimpleCommand): SimpleCommand[] {
   return a.subcommands.filter((s) => s.pipeline === sub.pipeline && s.via.length === sub.via.length);
 }
 
+/**
+ * A shell reads its script from stdin unless `-c` or a script operand comes first: `-s`
+ * (`sh -s -- -y`, the rustup/nvm installer idiom), a `-` operand, or reaching `--` / the end
+ * without a script operand all mean stdin.
+ */
+function shellReadsStdin(argv: string[]): boolean {
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--' || a === '-') return true;
+    if (/^[-+][oO]$/.test(a) || a === '--rcfile' || a === '--init-file') i++;
+    else if (/^-[A-Za-z]*c[A-Za-z]*$/.test(a)) return false;
+    else if (/^-[A-Za-z]*s[A-Za-z]*$/.test(a)) return true;
+    else if (!a.startsWith('-') && !a.startsWith('+')) return false;
+  }
+  return true;
+}
+
 function readsScriptFromStdin(s: SimpleCommand): boolean {
-  if (SHELLS.has(s.program)) return !s.argv.slice(1).some((x) => /^-[A-Za-z]*c[A-Za-z]*$/.test(x)) && operands(s.argv).length === 0;
+  if (SHELLS.has(s.program)) return shellReadsStdin(s.argv);
   if (INTERPRETERS.test(s.program)) return operands(s.argv).length === 0 || operands(s.argv)[0] === '-';
   if (s.program === 'sudo' || s.program === 'doas' || s.program === 'env') return s.inner.some(readsScriptFromStdin);
   return false;

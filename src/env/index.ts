@@ -12,6 +12,7 @@ export { MemoryEnvironment, type FakeExec } from './memory.ts';
 export { LocalEnvironment, spawnCapture, type LocalEnvironmentOptions } from './local.ts';
 export {
   DEFAULT_PROTECTED_PATHS,
+  GIT_PROTECTED_PATHS,
   DEFAULT_SENSITIVE_READ_DENY,
   SHELL_RC_FILES,
   canonicalPath,
