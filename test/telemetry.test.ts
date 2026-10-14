@@ -264,7 +264,9 @@ test('genAiSpans builds invoke_agent/chat/execute_tool spans with GenAI attribut
   assert.equal(attr(rootChat, 'gen_ai.usage.input_tokens'), 1000);
   assert.equal(attr(rootChat, 'gen_ai.usage.output_tokens'), 20);
   assert.equal(attr(rootChat, 'gen_ai.usage.cache_read.input_tokens'), 800);
-  assert.equal(attr(rootChat, 'gen_ai.usage.cache_write.input_tokens'), 100);
+  assert.equal(attr(rootChat, 'gen_ai.usage.cache_creation.input_tokens'), 100);
+  // Semconv name is cache_creation, not cache_write (OTel GenAI attribute registry).
+  assert.equal(spans.some((x) => x.attributes.some((a) => a.key.includes('cache_write'))), false);
   assert.deepEqual(attr(rootChat, 'gen_ai.response.finish_reasons'), ['tool_call']);
   assert.equal(rootChat.attributes.some((a) => a.key === 'gen_ai.output.messages'), false, 'content capture is off by default');
 

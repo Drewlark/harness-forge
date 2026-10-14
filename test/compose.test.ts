@@ -9,6 +9,8 @@ import { mergeSpec, validateSpec } from '../src/compose/spec.ts';
 import { harnessCard, renderHarnessCards } from '../src/compose/harness-card.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
+import { AnthropicProvider } from '../src/providers/anthropic.ts';
+import { OpenAICompatibleProvider } from '../src/providers/openai-compatible.ts';
 
 const ok = { exitCode: 0, stdout: 'ok', stderr: '', durationMs: 1 };
 
@@ -151,4 +153,36 @@ test('harness cards record what each variant ran and mark the differences', () =
   assert.match(md, /\| Model \| gemma4:26b-nvfp4 \| gemma4:26b-nvfp4 \|/);
   assert.match(md, /\| \*\*Components\*\* \|/);
   assert.match(md, /\| \*\*Spec hash\*\* \|/);
+});
+
+test('unknown models get the generic profile (no reasoning effort); Claude effort is gated per model', async () => {
+  for (const m of ['gpt-4.1', 'gpt-4o', 'some-local-model']) {
+    assert.equal(profileFor(m).id, 'generic', m);
+    assert.equal(profileFor(m).reasoning, undefined, m);
+  }
+  const bodies: any[] = [];
+  const fake = { chat: { completions: { create: async (b: any) => (bodies.push(b), { id: 'x', model: b.model, choices: [{ finish_reason: 'stop', message: { content: 'done' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }) } } };
+  const h = await buildHarness({ name: 't', model: { provider: 'openai-compatible', model: 'gpt-4.1' }, environment: { kind: 'memory' }, tools: { preset: 'none' }, components: [], telemetry: { console: false } }, { provider: new OpenAICompatibleProvider({ client: fake }) });
+  await h.run('hi');
+  assert.equal(bodies[0].reasoning_effort, undefined);
+
+  const claude = await buildHarness({ name: 't', model: { provider: 'anthropic', model: 'claude-sonnet-4-5' }, environment: { kind: 'memory' }, tools: { preset: 'none' }, components: [], telemetry: { console: false } }, { provider: new AnthropicProvider({ apiKey: 'x' }) });
+  const body: any = new AnthropicProvider().toBody({ model: 'claude-sonnet-4-5', system: [], tools: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], reasoning: claude.config.reasoning });
+  assert.equal(body.output_config?.effort, undefined, 'effort errors on Sonnet 4.5');
+});
+
+test('recommendation hints merge into permissions: read-only blueprints stay in plan mode', () => {
+  const task = 'Investigate why the checkout service had an outage last night';
+  const risky = specFromRecommendation(recommendHarness(task, { highRisk: true }));
+  assert.deepEqual(risky.permissions, { mode: 'plan', approver: 'model' });
+  assert.equal(risky.environment.network, 'none');
+  assert.equal(specFromRecommendation(recommendHarness(task, { humanAvailable: true })).permissions?.mode, 'plan');
+  // Writable blueprints still get the hint's mode, and only the approver changes for highRisk.
+  const coding = specFromRecommendation(recommendHarness('Implement login throttling', { highRisk: true, verifyCommands: ['npm test'] }));
+  assert.deepEqual(coding.permissions, { mode: 'autonomous', approver: 'model' });
+  assert.equal(specFromRecommendation(recommendHarness('Implement login throttling', { humanAvailable: true, verifyCommands: ['npm test'] })).permissions?.mode, 'interactive');
+  // mergeSpec deep-merges permissions (rules too).
+  const base = getBlueprint('ops-investigation').build({});
+  const merged = mergeSpec({ ...base, permissions: { mode: 'plan', approver: 'deny', rules: { deny: ['rm'] } } }, { permissions: { approver: 'model', rules: { ask: ['git push'] } } });
+  assert.deepEqual(merged.permissions, { mode: 'plan', approver: 'model', rules: { deny: ['rm'], ask: ['git push'] } });
 });

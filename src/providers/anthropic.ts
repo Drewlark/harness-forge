@@ -47,15 +47,29 @@ export interface AnthropicProviderOptions {
 }
 
 const FALLBACK_MODELS = ['claude-opus-5', 'claude-fable-5-1'];
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+const UPDATES_BETA = 'thinking-display-updates-2026-08-18';
 
+// First match wins: specific ids precede the family prefixes they share.
+// Sources: claude-api skill models.md (5.x / 4.6+ / Haiku 4.5) and the per-model docs pages
+// (Opus 4.5, Sonnet 4.5: 200K / 64K); effort support per the docs' effort page.
+const FRONTIER = { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, effort: true, vision: true, parallelToolCalls: true };
 const CONTEXT: Array<[prefix: string, caps: ModelCapabilities]> = [
-  ['claude-fable-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-mythos-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-opus-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-opus-4-8', { contextWindow: 1_000_000, maxOutputTokens: 128_000, midConversationSystem: true, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-opus-4', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-sonnet-5', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
-  ['claude-sonnet-4', { contextWindow: 1_000_000, maxOutputTokens: 128_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-fable-5', { ...FRONTIER, midConversationSystem: true }],
+  ['claude-mythos-5', { ...FRONTIER, midConversationSystem: true }],
+  ['claude-opus-5', { ...FRONTIER, midConversationSystem: true }],
+  ['claude-opus-4-8', { ...FRONTIER, midConversationSystem: true }],
+  ['claude-opus-4-7', FRONTIER],
+  ['claude-opus-4-6', FRONTIER],
+  ['claude-opus-4-5', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, effort: true, vision: true, parallelToolCalls: true }],
+  // Opus 4.1 / 4.0: 200K context; 32K output.
+  ['claude-opus-4', { contextWindow: 200_000, maxOutputTokens: 32_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-sonnet-5-5', { ...FRONTIER, midConversationSystem: true }],
+  ['claude-sonnet-5', FRONTIER],
+  ['claude-sonnet-4-6', FRONTIER],
+  // Sonnet 4.5 / 4.0: 200K context (1M was beta-only), 64K output, no effort.
+  ['claude-sonnet-4', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
+  ['claude-haiku-5-5', { ...FRONTIER, midConversationSystem: true }],
   ['claude-haiku-4-5', { contextWindow: 200_000, maxOutputTokens: 64_000, promptCaching: true, reasoning: true, vision: true, parallelToolCalls: true }],
 ];
 
@@ -127,11 +141,7 @@ export class AnthropicProvider implements ModelProvider {
     }));
 
     const native = (this.opts.nativeSystemMessages ?? false) && !!caps.midConversationSystem;
-    const messages: Anthropic.MessageParam[] = [];
-    for (const m of req.messages) {
-      const mapped = this.mapMessage(m, native);
-      if (mapped) messages.push(...mapped);
-    }
+    const messages = this.mapMessages(req.messages, native);
 
     const body: Record<string, unknown> = {
       model: req.model,
@@ -165,7 +175,7 @@ export class AnthropicProvider implements ModelProvider {
       } else {
         if (r.enabled === false) body.thinking = { type: 'disabled' };
         else if (r.display || r.enabled) body.thinking = { type: 'adaptive', ...(r.display ? { display: r.display } : {}) };
-        if (r.effort) body.output_config = { ...(body.output_config as object), effort: r.effort };
+        if (r.effort && caps.effort) body.output_config = { ...(body.output_config as object), effort: r.effort };
       }
     }
     if (req.temperature !== undefined && !caps.reasoning) body.temperature = req.temperature;
@@ -174,28 +184,41 @@ export class AnthropicProvider implements ModelProvider {
     const { betas, ...rest } = (req.providerOptions ?? {}) as { betas?: string[] } & Record<string, unknown>;
     Object.assign(body, rest);
     const allBetas = [...(betas ?? [])];
+    // display: 'updates' is rejected as an unknown value without its beta.
+    if ((body.thinking as { display?: string } | undefined)?.display === 'updates') allBetas.push(UPDATES_BETA);
     const wantFallbacks = this.opts.serverFallbacks ?? (FALLBACK_MODELS.some((m) => req.model === m) && !this.opts.baseURL);
     if (wantFallbacks && body.fallbacks === undefined) {
       body.fallbacks = 'default';
-      allBetas.push('server-side-fallback-2026-07-01');
+      allBetas.push(FALLBACK_BETA);
     }
     if (allBetas.length) body.betas = [...new Set(allBetas)];
     return body;
   }
 
-  private mapMessage(m: Message, native: boolean): Anthropic.MessageParam[] | null {
-    const content: unknown[] = [];
-    for (const p of m.content) {
-      const c = this.mapPart(p);
-      if (c) content.push(c);
+  /**
+   * Map messages, rendering system messages (and, with nativeSystemMessages, reminder-kind user
+   * messages) as mid-conversation `role: "system"` where the API's placement rules allow it:
+   * text-only, directly after a user message, and either last or followed by an assistant turn.
+   * Elsewhere system messages fall back to `<system-reminder>` user text and reminders stay as-is.
+   */
+  private mapMessages(msgs: Message[], native: boolean): Anthropic.MessageParam[] {
+    const mapped: Array<{ m: Message; content: unknown[] }> = [];
+    for (const m of msgs) {
+      const content = m.content.map((p) => this.mapPart(p)).filter((c) => c);
+      if (content.length) mapped.push({ m, content });
     }
-    if (!content.length) return null;
-    if (m.role === 'system') {
+    const out: Array<Anthropic.MessageParam | { role: 'system'; content: string }> = [];
+    mapped.forEach(({ m, content }, i) => {
+      const textOnly = m.content.every((p) => p.type === 'text');
       const text = content.map((c) => (c as { text?: string }).text ?? '').join('\n');
-      if (native) return [{ role: 'system', content: text }];
-      return [{ role: 'user', content: [{ type: 'text', text: `<system-reminder>\n${wrapReminder(text)}\n</system-reminder>` }] }];
-    }
-    return [{ role: m.role, content: content as Anthropic.ContentBlockParam[] }];
+      const candidate = m.role === 'system' || (m.role === 'user' && m.meta?.kind === 'reminder' && textOnly);
+      const next = mapped[i + 1]?.m.role;
+      const placeable = native && textOnly && out[out.length - 1]?.role === 'user' && (next === undefined || next === 'assistant');
+      if (candidate && placeable) out.push({ role: 'system', content: text });
+      else if (m.role === 'system') out.push({ role: 'user', content: [{ type: 'text', text: `<system-reminder>\n${wrapReminder(text)}\n</system-reminder>` }] });
+      else out.push({ role: m.role, content: content as Anthropic.ContentBlockParam[] });
+    });
+    return out as Anthropic.MessageParam[];
   }
 
   private mapPart(p: ContentPart): unknown {
@@ -284,8 +307,10 @@ export class AnthropicProvider implements ModelProvider {
 
   async countTokens(req: ModelRequest): Promise<number> {
     const client = await this.client();
-    const { max_tokens: _mt, cache_control: _cc, betas: _b, ...body } = this.toBody(req) as any;
-    const r = await client.messages.countTokens(body);
+    // Fallbacks don't change the count; every other beta-gated field needs its beta to be accepted.
+    const { max_tokens: _mt, cache_control: _cc, fallbacks: _fb, betas, ...body } = this.toBody(req) as any;
+    const kept = ((betas ?? []) as string[]).filter((b) => b !== FALLBACK_BETA);
+    const r = kept.length ? await client.beta.messages.countTokens({ ...body, betas: kept }) : await client.messages.countTokens(body);
     return r.input_tokens;
   }
 }

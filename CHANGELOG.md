@@ -57,6 +57,16 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Overlay file-check verifiers generated from a HarnessSpec use `grep -Eq -e <pattern> -- <path>`, so patterns starting with `-` (such as `- \[x\]`) are no longer read as grep options that made the stop gate fail forever.
 - `overlaySpecFromHarnessSpec` now carries `outerLoop.killFile`, `permissions.mode` and `limits.maxWallClockMinutes` into the generated `ralph.sh` / `codex-loop.sh` (kill file, `--permission-mode`, total wall clock and a per-iteration timeout no longer than it), and honours the stop gate's `with.verifiers` subset (new `autonomy.stopGateVerifiers`).
 - Generated loop scripts accept a fractional `MAX_HOURS`; `ralph.sh` stops with the budget exit code instead of calling `claude --max-budget-usd 0.00` when less than a cent is left; `codex-loop.sh` puts `--` before the prompt so a prompt starting with `-` is not parsed as a flag.
+- `retry()` middleware now honours `retry-after-ms` / `retry-after` (seconds or HTTP date) on SDK errors, whose `headers` is a fetch `Headers` object; the server delay is capped by `maxDelayMs`.
+- Anthropic provider: `reasoning.display: 'updates'` now sends the `thinking-display-updates-2026-08-18` beta (and so uses the beta endpoint); without it the API rejects the value.
+- Anthropic capabilities: added Claude Haiku 5.5 (1M / 128K, no sampling parameters) and Sonnet 5.5 / Haiku 5.5 mid-conversation system messages; Opus 4.5, Sonnet 4.5 and older 4.x models no longer inherit 1M / 128K limits. `output_config.effort` is only sent to models that accept it (not Sonnet 4.5, Haiku 4.5, Opus 4.1 / 4.0 or unknown ids).
+- Anthropic `nativeSystemMessages` now renders `meta.kind: 'reminder'` user messages as `role: 'system'`, as documented, and only where the API allows mid-conversation system messages (directly after a user message, last or followed by an assistant turn); system messages placed elsewhere fall back to `<system-reminder>` text.
+- Anthropic `countTokens` no longer sends beta-only body fields without their betas: it uses the beta endpoint when betas are needed and drops `fallbacks`.
+- OpenAI-compatible provider: a reasoning-only assistant turn is sent with `content: ''` instead of an invalid `content: null` without `tool_calls`.
+- Unknown models now get a `generic` model profile without reasoning effort instead of the Claude profile, so non-reasoning models such as `gpt-4.1` / `gpt-4o` no longer receive `reasoning_effort`.
+- Recommendation hints merge into the blueprint's permissions instead of replacing them: `highRisk` only sets the model approver and `humanAvailable` no longer takes read-only (plan-mode) blueprints out of plan mode. `mergeSpec` deep-merges `permissions`.
+- `designHarness` returns validation problems instead of throwing when the model's spec omits `tools`, and its starting and fallback specs now include the recommendation's patches.
+- OpenTelemetry export uses the semantic-convention attribute `gen_ai.usage.cache_creation.input_tokens` (was `gen_ai.usage.cache_write.input_tokens`).
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.

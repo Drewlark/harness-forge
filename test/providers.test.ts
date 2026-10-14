@@ -176,3 +176,106 @@ test('callTimeout names the timeout even when the SDK reports a generic abort', 
   outer.abort('stop');
   await assert.rejects(p, /Request was aborted/);
 });
+
+test('retry() honors retry-after / retry-after-ms from SDK errors (fetch Headers), capped by maxDelayMs', async () => {
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  const rateLimited = (h: Record<string, string>) => new Anthropic.RateLimitError(429, { type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }, 'slow down', new Headers(h));
+  const delayFor = async (err: unknown, maxDelayMs?: number) => {
+    const delays: number[] = [];
+    // Abort in onRetry (before the sleep) so the test doesn't actually wait out the delay.
+    const ac = new AbortController();
+    const mw = retry({ maxAttempts: 2, baseDelayMs: 1, maxDelayMs, onRetry: (_e, _a, d) => (delays.push(d), ac.abort()) });
+    await mw(req({ signal: ac.signal }), async () => {
+      throw err;
+    }).catch(() => {});
+    return delays[0];
+  };
+  assert.equal(await delayFor(rateLimited({ 'retry-after': '30' })), 30_000);
+  assert.equal(await delayFor(rateLimited({ 'retry-after-ms': '1500', 'retry-after': '2' })), 1500);
+  assert.equal(await delayFor(rateLimited({ 'retry-after': '600' }), 5_000), 5_000, 'capped by maxDelayMs');
+  assert.equal(await delayFor(Object.assign(new Error('x'), { status: 429, headers: { 'retry-after': '7' } })), 7_000, 'plain-record headers still work');
+});
+
+test('Anthropic: display "updates" carries its beta (routed to the beta endpoint)', () => {
+  const body: any = new AnthropicProvider({ serverFallbacks: false }).toBody(req({ model: 'claude-opus-5-5', reasoning: { display: 'updates' } }));
+  assert.deepEqual(body.thinking, { type: 'adaptive', display: 'updates' });
+  assert.deepEqual(body.betas, ['thinking-display-updates-2026-08-18']);
+  const summarized: any = new AnthropicProvider({ serverFallbacks: false }).toBody(req({ model: 'claude-opus-5-5', reasoning: { display: 'summarized' } }));
+  assert.equal(summarized.betas, undefined);
+});
+
+test('Anthropic capabilities: Haiku 5.5 and legacy 4.x limits; effort only where supported', () => {
+  const p = new AnthropicProvider({ serverFallbacks: false });
+  const haiku55 = p.capabilities('claude-haiku-5-5');
+  assert.equal(haiku55.contextWindow, 1_000_000);
+  assert.equal(haiku55.maxOutputTokens, 128_000);
+  assert.equal(haiku55.reasoning, true);
+  const hb: any = p.toBody(req({ model: 'claude-haiku-5-5', temperature: 0.2, reasoning: { effort: 'low' } }));
+  assert.equal(hb.temperature, undefined, 'non-default sampling params 400 on Haiku 5.5');
+  assert.equal(hb.output_config.effort, 'low');
+  assert.equal(p.capabilities('claude-opus-4-5').contextWindow, 200_000);
+  assert.equal(p.capabilities('claude-sonnet-4-5-20250929').maxOutputTokens, 64_000);
+  assert.equal(p.capabilities('claude-opus-4-1').contextWindow, 200_000);
+  assert.equal(p.capabilities('claude-opus-4-6').contextWindow, 1_000_000);
+  assert.equal(p.capabilities('claude-sonnet-4-6').contextWindow, 1_000_000);
+  for (const model of ['claude-sonnet-4-5', 'claude-opus-4-1', 'some-proxy-model']) {
+    const b: any = p.toBody(req({ model, reasoning: { effort: 'high' } }));
+    assert.equal(b.output_config?.effort, undefined, `effort must not be sent to ${model}`);
+  }
+  for (const model of ['claude-opus-4-5', 'claude-sonnet-4-6', 'claude-opus-5-5']) {
+    const b: any = p.toBody(req({ model, reasoning: { effort: 'high' } }));
+    assert.equal(b.output_config.effort, 'high', model);
+  }
+});
+
+test('Anthropic nativeSystemMessages: reminders become role:system only where placement allows', () => {
+  const p = new AnthropicProvider({ nativeSystemMessages: true, serverFallbacks: false });
+  const roles = (messages: Message[], model = 'claude-opus-5') => (p.toBody(req({ model, messages })).messages as any[]).map((m) => m.role);
+  const u = (text: string, meta?: Message['meta']): Message => ({ role: 'user', content: [{ type: 'text', text }], ...(meta ? { meta } : {}) });
+  const a: Message = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] };
+  const reminder = u('budget at 80%', { kind: 'reminder' });
+  // After a user turn, last → native system message.
+  assert.deepEqual(roles([u('task'), a, u('go on'), reminder]), ['user', 'assistant', 'user', 'system']);
+  const body: any = p.toBody(req({ messages: [u('task'), a, u('go on'), reminder] }));
+  assert.equal(body.messages[3].content, 'budget at 80%');
+  // Directly after an assistant turn (not allowed) or followed by a user turn (not allowed) → stays a user message.
+  assert.deepEqual(roles([u('task'), a, reminder]), ['user', 'assistant', 'user']);
+  assert.deepEqual(roles([u('task'), reminder, u('more')]), ['user', 'user', 'user']);
+  // Followed by an assistant turn → allowed.
+  assert.deepEqual(roles([u('task'), reminder, a]), ['user', 'system', 'assistant']);
+  // Never messages[0]; a role:system message that can't be placed falls back to <system-reminder> text.
+  const sys: Message = { role: 'system', content: [{ type: 'text', text: 'mode' }] };
+  const fb: any = p.toBody(req({ messages: [u('task'), a, sys] }));
+  assert.equal(fb.messages[2].role, 'user');
+  assert.match(fb.messages[2].content[0].text, /system-reminder/);
+  assert.deepEqual(roles([reminder, a]), ['user', 'assistant']);
+  // Unsupported model (Sonnet 5) → no native system messages.
+  assert.deepEqual(roles([u('task'), a, u('go on'), reminder], 'claude-sonnet-5'), ['user', 'assistant', 'user', 'user']);
+});
+
+test('Anthropic countTokens keeps beta-gated fields on the beta endpoint and drops fallbacks', async () => {
+  const calls: Array<{ api: string; body: any }> = [];
+  const client: any = {
+    messages: { countTokens: async (body: any) => (calls.push({ api: 'messages', body }), { input_tokens: 1 }) },
+    beta: { messages: { countTokens: async (body: any) => (calls.push({ api: 'beta', body }), { input_tokens: 2 }) } },
+  };
+  const p = new AnthropicProvider({ client });
+  assert.equal(await p.countTokens(req({ messages: [convo[0]] })), 1, 'fallbacks-only → stable endpoint');
+  assert.equal(calls[0].body.fallbacks, undefined);
+  assert.equal(calls[0].body.betas, undefined);
+  assert.equal(await p.countTokens(req({ messages: [convo[0]], providerOptions: { betas: ['context-management-2025-06-27'], context_management: { edits: [] } } })), 2);
+  assert.deepEqual(calls[1].body.betas, ['context-management-2025-06-27']);
+  assert.ok(calls[1].body.context_management);
+  assert.equal(calls[1].body.fallbacks, undefined);
+});
+
+test('OpenAI-compatible: a reasoning-only assistant turn is sent with content "" (null needs tool_calls)', () => {
+  const body: any = new OpenAICompatibleProvider().toBody({ model: 'gpt-5', system: [], tools: [], messages: [
+    { role: 'user', content: [{ type: 'text', text: 'q' }] },
+    { role: 'assistant', content: [{ type: 'thinking', text: 'long reasoning cut by max_tokens' }] },
+    { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+  ] });
+  assert.deepEqual(body.messages[1], { role: 'assistant', content: '' });
+  const withTools: any = new OpenAICompatibleProvider().toBody(req({ model: 'gpt-5' }));
+  assert.equal(withTools.messages.find((m: any) => m.role === 'assistant').content, 'reading');
+});

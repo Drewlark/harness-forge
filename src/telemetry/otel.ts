@@ -16,7 +16,7 @@
  * gen_ai.response.finish_reasons, gen_ai.usage.input_tokens (TOTAL prompt tokens incl.
  * cache, per the convention's "include all input token types" guidance),
  * gen_ai.usage.output_tokens, gen_ai.usage.cache_read.input_tokens,
- * gen_ai.usage.cache_write.input_tokens, gen_ai.usage.reasoning.output_tokens,
+ * gen_ai.usage.cache_creation.input_tokens, gen_ai.usage.reasoning.output_tokens,
  * gen_ai.conversation.id, gen_ai.agent.id/name, gen_ai.tool.name/call.id/type.
  * Harness-specific data uses the `harness.*` namespace as research/03 §6.1 recommends
  * (cost, turn, status, compaction/stuck/checkpoint span events). Message content is
@@ -276,7 +276,7 @@ export class GenAiSpanBuilder {
           'gen_ai.usage.input_tokens': promptTokens(u),
           'gen_ai.usage.output_tokens': u.outputTokens ?? 0,
           'gen_ai.usage.cache_read.input_tokens': u.cacheReadTokens,
-          'gen_ai.usage.cache_write.input_tokens': u.cacheWriteTokens,
+          'gen_ai.usage.cache_creation.input_tokens': u.cacheWriteTokens,
           'gen_ai.usage.reasoning.output_tokens': u.reasoningTokens,
           'harness.turn': e.turn,
           'harness.cost.usd': e.costUsd ?? 0,
@@ -359,7 +359,7 @@ export class GenAiSpanBuilder {
             'gen_ai.usage.input_tokens': promptTokens(u),
             'gen_ai.usage.output_tokens': u.outputTokens ?? 0,
             'gen_ai.usage.cache_read.input_tokens': u.cacheReadTokens,
-            'gen_ai.usage.cache_write.input_tokens': u.cacheWriteTokens,
+            'gen_ai.usage.cache_creation.input_tokens': u.cacheWriteTokens,
             'harness.cost.usd': d.costUsd ?? 0,
             'harness.purpose': d.purpose,
             'harness.side_call': true,
@@ -390,7 +390,7 @@ export class GenAiSpanBuilder {
               'gen_ai.usage.input_tokens': promptTokens(r.usage),
               'gen_ai.usage.output_tokens': r.usage?.outputTokens,
               'gen_ai.usage.cache_read.input_tokens': r.usage?.cacheReadTokens,
-              'gen_ai.usage.cache_write.input_tokens': r.usage?.cacheWriteTokens,
+              'gen_ai.usage.cache_creation.input_tokens': r.usage?.cacheWriteTokens,
               'harness.cost.usd': r.usage?.costUsd,
               'error.type': r.status === 'error' ? 'harness_error' : undefined,
             }),
