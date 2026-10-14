@@ -380,6 +380,11 @@ test('anthropicMemoryToolHandler: memory_20250818 commands, path validation, ind
   assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), tools: [tool] }, 'go')).status, 'completed');
 });
 
+test('frontmatter: comments after quoted scalars are stripped', () => {
+  const r = parseFrontmatter('---\nname: "pdf-tools"   # skill id\ndescription: \'Fill PDFs\' # short\nhash: "a # b" # c\n---\nbody');
+  assert.deepEqual(r.data, { name: 'pdf-tools', description: 'Fill PDFs', hash: 'a # b' });
+});
+
 test('skills: symlinked skill directories and SKILL.md files are discovered; symlink cycles terminate', () => {
   const base = path.join(root, 'sk-links');
   write('sk-links/real/linked-dir/SKILL.md', '---\nname: linked-dir\ndescription: does x\n---\nbody');

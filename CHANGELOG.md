@@ -10,6 +10,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `memoryPlugin({ readOnly: true, commandSet: 'anthropic' })` now exposes only `view` and rejects mutating commands; previously `readOnly` was ignored for the Anthropic command set.
 - Anthropic memory tool `str_replace`/`insert` write exactly the edited text, like the SDK reference implementation; they no longer re-serialize frontmatter (dropping comments, reformatting lists) or inject a `modified:` line that shifted the line numbers the model had just viewed.
 - `loadSkills` follows symlinked skill directories and `SKILL.md` files (previously skipped because `Dirent` reports symlinks as neither file nor directory); each real directory is visited once, so symlink cycles terminate.
+- Frontmatter parser strips a trailing `# comment` after a quoted scalar (`name: "x"  # id` now yields `x`, not the quotes and comment).
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
