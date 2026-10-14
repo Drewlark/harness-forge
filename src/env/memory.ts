@@ -36,13 +36,41 @@ export class MemoryEnvironment implements Environment {
     return path.resolve(this.cwd, p);
   }
 
+  /**
+   * Honours the cancellation contract of the real providers (spawnCapture, RemoteEnvironment):
+   * an already-aborted signal never reaches a handler, and an abort or `timeoutMs` during a
+   * handler stops the wait with the same 130 / timed-out result a killed process gives.
+   */
   async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
     this.commands.push(command);
-    for (const h of this.handlers) {
-      const r = await h(command, this, opts);
-      if (r) return r;
+    const aborted = (durationMs: number): ExecResult => ({ exitCode: 130, stdout: '', stderr: '[aborted]', timedOut: false, truncated: false, durationMs });
+    if (opts.signal?.aborted) return aborted(0);
+    const started = Date.now();
+    const run = (async (): Promise<ExecResult> => {
+      for (const h of this.handlers) {
+        const r = await h(command, this, opts);
+        if (r) return r;
+      }
+      return { exitCode: 127, stdout: '', stderr: `memory env: no handler for command: ${command}`, durationMs: 0 };
+    })();
+    if (!opts.signal && opts.timeoutMs === undefined) return run;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort = () => {};
+    const interrupted = new Promise<ExecResult>((resolve) => {
+      onAbort = () => resolve(aborted(Date.now() - started));
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+      if (opts.timeoutMs !== undefined) {
+        const ms = opts.timeoutMs;
+        timer = setTimeout(() => resolve({ exitCode: 124, stdout: '', stderr: `[killed: timed out after ${ms}ms]`, timedOut: true, truncated: false, durationMs: Date.now() - started }), ms);
+      }
+    });
+    run.catch(() => undefined); // the caller may stop waiting; never leave it unhandled
+    try {
+      return await Promise.race([run, interrupted]);
+    } finally {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', onAbort);
     }
-    return { exitCode: 127, stdout: '', stderr: `memory env: no handler for command: ${command}`, durationMs: 0 };
   }
 
   async readFile(p: string): Promise<string> {
