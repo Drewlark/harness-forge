@@ -74,9 +74,22 @@ export function createProvider(model: HarnessSpec['model']): ModelProvider {
         name: model.baseURL ? new URL(model.baseURL).hostname : 'openai',
         ...(model.contextWindow ? { capabilities: { contextWindow: model.contextWindow } } : {}),
       });
+      return new OpenAICompatibleProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY, baseURL: model.baseURL, name: model.baseURL ? new URL(model.baseURL).hostname : 'openai', stream: model.stream ?? isLocalBaseURL(model.baseURL) });
     case 'scripted':
       throw new Error('scripted provider must be passed programmatically via BuildOptions.provider');
   }
+}
+
+/** True for servers on this machine or the local network, where long non-streamed calls are common. */
+export function isLocalBaseURL(baseURL: string | undefined): boolean {
+  if (!baseURL) return false;
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  return host === 'localhost' || host === '::1' || host === '0.0.0.0' || host.endsWith('.local') || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
 }
 
 export async function createEnvironment(e: HarnessSpec['environment']): Promise<Environment> {

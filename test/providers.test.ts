@@ -298,4 +298,16 @@ test('OpenAI-compatible toBody: a reasoning-only assistant turn is sent with emp
     req({ model: 'gpt-5', messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }, { role: 'assistant', content: [{ type: 'thinking', text: 'x' }, { type: 'tool_call', id: 'k', name: 'read', input: {} }] }] }),
   );
   assert.equal(withCalls.messages.find((m: any) => m.role === 'assistant').content, null);
+test('OpenAI-compatible: an undici headers timeout is reported with its cause and the fix', async () => {
+  const cause = Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' });
+  const fake = { chat: { completions: { create: async () => { throw Object.assign(new Error('Connection error.'), { cause: Object.assign(new TypeError('fetch failed'), { cause }) }); } } } };
+  await assert.rejects(new OpenAICompatibleProvider({ client: fake }).generate(req({ model: 'qwen' })), (e: any) => {
+    assert.match(e.message, /300 s fetch headersTimeout/);
+    assert.match(e.message, /model\.stream: true/);
+    assert.equal(e.code, 'UND_ERR_HEADERS_TIMEOUT');
+    return true;
+  });
+  // Other errors pass through untouched.
+  const other = new Error('boom');
+  await assert.rejects(new OpenAICompatibleProvider({ client: { chat: { completions: { create: async () => { throw other; } } } } }).generate(req({ model: 'q' })), (e) => e === other);
 });

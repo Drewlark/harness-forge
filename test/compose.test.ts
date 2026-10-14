@@ -185,4 +185,12 @@ test('recommendation hints merge into permissions: read-only blueprints stay in 
   const base = getBlueprint('ops-investigation').build({});
   const merged = mergeSpec({ ...base, permissions: { mode: 'plan', approver: 'deny', rules: { deny: ['rm'] } } }, { permissions: { approver: 'model', rules: { ask: ['git push'] } } });
   assert.deepEqual(merged.permissions, { mode: 'plan', approver: 'model', rules: { deny: ['rm'], ask: ['git push'] } });
+test('openai-compatible streams by default for local servers (Node fetch headersTimeout is 300 s)', async () => {
+  const { createProvider, isLocalBaseURL } = await import('../src/compose/build.ts');
+  for (const u of ['http://localhost:11434/v1', 'http://127.0.0.1:8080/v1', 'http://[::1]:1234/v1', 'http://10.0.0.143:11434/v1', 'http://192.168.1.5/v1', 'http://172.20.0.2/v1', 'http://studio.local:1234/v1']) assert.equal(isLocalBaseURL(u), true, u);
+  for (const u of [undefined, 'https://openrouter.ai/api/v1', 'https://api.openai.com/v1', 'http://172.32.0.1/v1', 'not a url']) assert.equal(isLocalBaseURL(u), false, String(u));
+  const opts = (m: any) => (createProvider({ provider: 'openai-compatible', model: 'x', ...m }) as any).opts;
+  assert.equal(opts({ baseURL: 'http://localhost:11434/v1' }).stream, true);
+  assert.equal(opts({ baseURL: 'https://openrouter.ai/api/v1' }).stream, false);
+  assert.equal(opts({ baseURL: 'http://localhost:11434/v1', stream: false }).stream, false, 'explicit setting wins');
 });
