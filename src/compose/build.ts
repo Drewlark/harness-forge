@@ -165,6 +165,8 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
 
   const verifiers = new Map<string, Verifier>();
   for (const v of spec.verifiers ?? []) verifiers.set(v.name, buildVerifier(v, utility));
+  // Pin diff-integrity baselines now, before the agent (or checkpoints) can commit and hide changes from `git diff`.
+  for (const v of verifiers.values()) if ('setBaseline' in v) await (v as ReturnType<typeof diffIntegrityVerifier>).setBaseline(env);
   const ctx: BuildContext = {
     spec,
     task: opts.task,

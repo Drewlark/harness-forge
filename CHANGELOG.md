@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- `protectedPaths` could be bypassed in several ways. It now resolves shell targets against the bash `cwd` argument and literal `cd`s. It denies removing or moving a directory that is, or contains, a protected path (`rm -rf tests`, `mv tests x`, `rm -rf .`). It matches the real path after following symlinks, and matches without case on filesystems that ignore case (probed, not assumed). It also denies `ln`/`link` with a protected file as the source.
+- `diffIntegrityVerifier` now compares against a fixed base: `base`, else the HEAD recorded by the new `setBaseline(env)` (which `buildHarness` calls), else the HEAD seen on the first verify. Before, it compared against the current HEAD, so committing the tampering hid it. It also now reports deleted test files (the old pattern never matched), test files renamed out of the test paths, and `.skip`/`.only` in untracked files. If the repository exists but `git diff` fails, the check now fails instead of passing.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

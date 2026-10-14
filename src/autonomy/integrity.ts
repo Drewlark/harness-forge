@@ -8,7 +8,12 @@
  *  testRatchet      verifier: the number of tests may never drop below the baseline
  *  diffIntegrity    verifier: scan the diff for skips/.only/xfail, deleted tests, weakened assertions
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Environment, HarnessPlugin } from '../core/types.ts';
+import { canonicalPath } from '../env/policy.ts';
+import { analyzeShellCached } from '../guardrails/shell.ts';
+import { gitParts, writeTargetsOf } from '../guardrails/shell-labels.ts';
 import { globToRegExp } from '../tools/search.ts';
 import type { Verifier } from './verifiers.ts';
 
@@ -49,17 +54,112 @@ export interface ProtectedPathsOptions {
   shell?: boolean;
 }
 
-export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
-  const res = opts.patterns.map((p) => globToRegExp(p));
-  const allow = (opts.allow ?? []).map((p) => globToRegExp(p));
-  const isProtected = (env: Environment, p: string) => {
-    let rel: string;
+interface Target {
+  base: string;
+  path: string;
+  /** Removes or moves the path away: protected if it is, or contains, a protected path. */
+  deep?: boolean;
+}
+
+const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'shred']);
+const isDir = (p: string) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+/**
+ * Shell write targets paired with the directory each is relative to: parsed subcommands (tracking
+ * literal `cd`, nested `bash -c`/`$()`/sudo/xargs) plus the regex heuristics as a backstop. `ln`/`link`
+ * sources count too: a hard link (or a symlink created and written in the same command) aliases the file.
+ */
+function shellTargets(command: string, cwd: string): Target[] {
+  const a = analyzeShellCached(command, { cwd });
+  const out: Target[] = shellWriteTargets(command).map((t) => ({ base: cwd, path: t, deep: a.unparseable }));
+  for (const s of a.subcommands) {
+    const base = s.cwd ?? cwd;
+    const ops = s.argv.slice(1).filter((x) => !x.startsWith('-'));
+    for (const t of writeTargetsOf(s)) out.push({ base, path: t });
+    const git = s.program === 'git' ? gitParts(s.argv) : undefined;
+    const gitOps = git ? git.args.filter((x) => !x.startsWith('-')) : [];
+    let removed: string[] = [];
+    if (REMOVERS.has(s.program)) removed = ops;
+    else if (s.program === 'mv') removed = ops.slice(0, -1);
+    else if (git?.sub === 'rm') removed = gitOps;
+    else if (git?.sub === 'mv') removed = gitOps.slice(0, -1);
+    for (const t of removed) out.push({ base, path: t, deep: true });
+    if (s.program === 'ln' || s.program === 'link') {
+      // Symlink sources are relative to the link's directory (the destination itself when it is a directory), not the shell's.
+      const dest = ops.length > 1 ? path.resolve(base, ops[ops.length - 1]) : base;
+      const linkDir = isDir(dest) ? dest : path.dirname(dest);
+      for (const t of ops) out.push({ base, path: t }, { base: linkDir, path: t });
+    }
+  }
+  return out;
+}
+
+/** Does `dir` (absolute, on the host) hold its entries case-insensitively (default APFS/HFS+, NTFS)? Probed, not assumed. */
+const caseInsensitiveCache = new Map<string, boolean>();
+function isCaseInsensitive(dir: string): boolean {
+  let v = caseInsensitiveCache.get(dir);
+  if (v === undefined) {
+    const swapped = dir.replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
     try {
-      rel = env.resolve(p).slice(env.cwd.length + 1);
+      const a = fs.statSync(dir);
+      const b = swapped !== dir ? fs.statSync(swapped) : undefined;
+      v = !!b && a.dev === b.dev && a.ino === b.ino;
+    } catch {
+      v = false;
+    }
+    caseInsensitiveCache.set(dir, v);
+  }
+  return v;
+}
+
+const WALK_LIMIT = 20_000;
+const WALK_SKIP = new Set(['node_modules', '.git']);
+
+export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
+  const compile = (globs: string[], flags: string) => globs.map((p) => new RegExp(globToRegExp(p).source, flags));
+  const exact = { res: compile(opts.patterns, ''), allow: compile(opts.allow ?? [], '') };
+  const folded = { res: compile(opts.patterns, 'i'), allow: compile(opts.allow ?? [], 'i') };
+  // Literal directory prefix of each pattern ("tests/**" → "tests/"): deleting or moving any ancestor removes it.
+  const prefixes = opts.patterns.map((p) => p.slice(0, p.search(/[*?[{]|$/)).replace(/[^/]*$/, '')).filter(Boolean);
+
+  /** Absolute target → protected? Matches the real path (symlinks resolved) and anything a directory target contains. */
+  const isProtected = (root: string, abs: string, deep = false): boolean => {
+    const real = canonicalPath(abs);
+    const rel = path.relative(root, real).split(path.sep).join('/');
+    if (rel.startsWith('../') || rel === '..' || path.isAbsolute(rel)) return false;
+    const ci = isCaseInsensitive(root);
+    const { res, allow } = ci ? folded : exact;
+    const hit = (r: string) => res.some((x) => x.test(r)) && !allow.some((x) => x.test(r));
+    if (rel && (hit(rel) || hit(rel + '/'))) return true;
+    if (!deep) return false;
+    const fold = (x: string) => (ci ? x.toLowerCase() : x);
+    if (prefixes.some((pre) => !rel || fold(pre).startsWith(fold(rel) + '/'))) return true;
+    // A directory target (rm -rf src, mv src x) is protected if it contains a protected file.
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(real);
     } catch {
       return false;
     }
-    return res.some((r) => r.test(rel)) && !allow.some((r) => r.test(rel));
+    if (!stat.isDirectory() || WALK_SKIP.has(path.basename(real))) return false;
+    const stack = [rel];
+    let seen = 0;
+    while (stack.length && seen < WALK_LIMIT) {
+      const dir = stack.pop()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const e of entries) {
+        seen++;
+        const r = dir ? `${dir}/${e.name}` : e.name;
+        if (hit(r)) return true;
+        if (e.isDirectory() && !WALK_SKIP.has(e.name)) stack.push(r);
+      }
+    }
+    return false;
   };
   return {
     name: 'protected-paths',
@@ -73,11 +173,15 @@ export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
         handler: ({ payload, session }) => {
           const { name, input } = payload.call;
           const env = session.config.env;
-          let targets: string[] = [];
-          if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input);
-          else if ((opts.shell ?? true) && name === 'bash' && typeof (input as any)?.command === 'string') targets = shellWriteTargets((input as any).command);
-          const hit = targets.find((t) => isProtected(env, t));
-          if (hit) return { decision: 'deny', reason: `${hit} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
+          const root = canonicalPath(env.cwd);
+          let targets: Target[] = [];
+          if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input).map((t) => ({ base: env.cwd, path: t, deep: true }));
+          else if ((opts.shell ?? true) && name === 'bash' && typeof (input as any)?.command === 'string') {
+            const cwd = typeof (input as any).cwd === 'string' ? path.resolve(env.cwd, (input as any).cwd) : env.cwd;
+            targets = shellTargets((input as any).command, cwd);
+          }
+          const hit = targets.find((t) => isProtected(root, path.resolve(t.base, t.path), t.deep));
+          if (hit) return { decision: 'deny', reason: `${hit.path} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
         },
       },
     ],
@@ -167,30 +271,72 @@ const SUSPICIOUS: Array<[RegExp, string]> = [
   [/^\+\s*assert\s+True\b/m, 'added assert True'],
   [/^\+.*\bexpect\(true\)\.toBe\(true\)/m, 'added tautological expect'],
   [/^\+.*\bprocess\.exit\(0\)|^\+.*\bsys\.exit\(0\)|^\+.*\bos\._exit\(0\)/m, 'added forced successful exit'],
-  [/^deleted file mode .*\n.*(?:test|spec)/im, 'deleted a test file'],
 ];
 
-export function diffIntegrityVerifier(opts: { base?: string; testPathPattern?: RegExp; name?: string } = {}): Verifier {
+const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
+const UNTRACKED_LIMIT = 500;
+const UNTRACKED_MAX_BYTES = 1_000_000;
+
+/**
+ * Scan the changes since a base commit for integrity problems: committed, uncommitted and untracked.
+ * The base is `opts.base`, else the HEAD recorded by `setBaseline()` (call it before the agent starts —
+ * `buildHarness` does), else the HEAD seen on the first `verify()`. Never "current HEAD": an agent
+ * (or gitCheckpoints / the outer loop) committing its changes would otherwise hide them.
+ */
+export function diffIntegrityVerifier(opts: { base?: string; testPathPattern?: RegExp; name?: string } = {}): Verifier & { setBaseline(env: Environment): Promise<string | null> } {
   const testRe = opts.testPathPattern ?? /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[jt]sx?$|_test\.(go|py)$|test_[^/]+\.py$/;
+  let baseline = opts.base;
+  const head = async (env: Environment) => {
+    const r = await env.exec('git rev-parse --verify -q HEAD', { timeoutMs: 15_000 }).catch(() => null);
+    return r?.exitCode === 0 ? r.stdout.trim() : undefined;
+  };
   return {
     name: opts.name ?? 'diff-integrity',
     cost: 'cheap',
+    async setBaseline(env) {
+      if (!opts.base) baseline = await head(env);
+      return baseline ?? null;
+    },
     async verify({ env }) {
-      const base = opts.base ?? 'HEAD';
-      const r = await env.exec(`git diff ${base} --unified=0 --no-color`, { timeoutMs: 60_000 });
-      if (r.exitCode !== 0) return { name: 'diff-integrity', pass: true, feedback: 'not a git repository; skipped', score: 1 };
+      const inside = await env.exec('git rev-parse --is-inside-work-tree', { timeoutMs: 15_000 });
+      if (inside.exitCode !== 0) return { name: 'diff-integrity', pass: true, feedback: 'not a git repository; skipped', score: 1 };
+      baseline ??= await head(env);
+      // No commits yet: everything tracked is new relative to the empty tree.
+      const base = baseline ?? (await env.exec('git hash-object -t tree /dev/null', { timeoutMs: 15_000 })).stdout.trim();
+      const r = await env.exec(`git diff --unified=0 --no-color --no-ext-diff ${shq(base)} --`, { timeoutMs: 60_000 });
+      if (r.exitCode !== 0) return { name: 'diff-integrity', pass: false, score: 0, feedback: `git diff against ${base} failed: ${r.stderr.trim().slice(0, 500)}` };
       const findings: string[] = [];
-      const files = r.stdout.split(/^diff --git /m).slice(1);
-      for (const f of files) {
-        const header = f.split('\n')[0];
-        const path = header.split(' b/')[1] ?? header;
-        const isTest = testRe.test(path);
-        for (const [re, label] of SUSPICIOUS) if (re.test('diff --git ' + f)) findings.push(`${path}: ${label}`);
-        if (isTest) {
+      const scan = (file: string, f: string) => {
+        for (const [re, label] of SUSPICIOUS) if (re.test(f)) findings.push(`${file}: ${label}`);
+        if (testRe.test(file)) {
           const removedAsserts = (f.match(/^-.*\b(assert|expect|should)\b/gm) ?? []).length;
           const addedAsserts = (f.match(/^\+.*\b(assert|expect|should)\b/gm) ?? []).length;
-          if (removedAsserts > addedAsserts + 1) findings.push(`${path}: ${removedAsserts - addedAsserts} assertions removed`);
+          if (removedAsserts > addedAsserts + 1) findings.push(`${file}: ${removedAsserts - addedAsserts} assertions removed`);
         }
+      };
+      for (const f of r.stdout.split(/^diff --git /m).slice(1)) {
+        const header = f.split('\n')[0];
+        scan(header.split(' b/')[1] ?? header, 'diff --git ' + f);
+      }
+      // Deleted test files, and test files renamed out of the test paths (-z: NUL-separated, unquoted paths).
+      const ns = await env.exec(`git diff --name-status -z --no-color ${shq(base)} --`, { timeoutMs: 60_000 });
+      const parts = ns.stdout.split('\0');
+      for (let i = 0; i + 1 < parts.length; ) {
+        const status = parts[i];
+        if (/^[RC]/.test(status)) {
+          if (status[0] === 'R' && testRe.test(parts[i + 1]) && !testRe.test(parts[i + 2] ?? '')) findings.push(`${parts[i + 1]}: test file moved out of the test paths (to ${parts[i + 2]})`);
+          i += 3;
+        } else {
+          if (status === 'D' && testRe.test(parts[i + 1])) findings.push(`${parts[i + 1]}: deleted a test file`);
+          i += 2;
+        }
+      }
+      // New files git doesn't track yet are not in `git diff`: scan them as all-added.
+      const untracked = await env.exec('git ls-files -o --exclude-standard -z', { timeoutMs: 60_000 });
+      for (const p of untracked.stdout.split('\0').filter(Boolean).slice(0, UNTRACKED_LIMIT)) {
+        const text = await env.readFile(p).catch(() => '');
+        if (!text || text.length > UNTRACKED_MAX_BYTES || text.includes('\0')) continue;
+        scan(p, text.split('\n').map((l) => `+${l}`).join('\n'));
       }
       const pass = findings.length === 0;
       return {
