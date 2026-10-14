@@ -13,6 +13,8 @@ export interface BlueprintParams {
   provider?: HarnessSpec['model']['provider'];
   baseURL?: string;
   apiKeyEnv?: string;
+  /** Served context window for openai-compatible models (see HarnessSpec model.contextWindow). */
+  contextWindow?: number;
   utilityModel?: string;
   effort?: Effort;
   cwd?: string;
@@ -53,6 +55,7 @@ function model(p: BlueprintParams, fallbackEffort?: Effort): HarnessSpec['model'
     model: p.model ?? DEFAULT_MODEL,
     baseURL: p.baseURL,
     apiKeyEnv: p.apiKeyEnv,
+    contextWindow: p.contextWindow,
     // Side calls (judges, approvers, summaries) use the main model unless a cheaper utility model is chosen explicitly.
     utilityModel: p.utilityModel,
     effort: p.effort ?? fallbackEffort,

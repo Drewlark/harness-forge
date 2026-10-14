@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BLUEPRINTS, getBlueprint, verifyAssets } from '../src/compose/blueprints.ts';
 import { buildHarness } from '../src/compose/build.ts';
+import { BLUEPRINTS, getBlueprint } from '../src/compose/blueprints.ts';
+import { buildHarness, createProvider } from '../src/compose/build.ts';
 import { listComponents } from '../src/compose/registry.ts';
 import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';
 import { profileFor } from '../src/compose/profiles.ts';
@@ -110,4 +112,15 @@ test('verify commands protect the files and globs they name', () => {
   }
   // An explicit protect list still wins.
   assert.deepEqual(patterns('autonomous-coding', { verify: ['node test.mjs'], protect: ['only/**'] }), ['only/**']);
+test('model.contextWindow sets the served window for openai-compatible models', () => {
+  const spec = getBlueprint('autonomous-coding').build({ provider: 'openai-compatible', model: 'gemma4:26b-nvfp4', baseURL: 'http://localhost:11434/v1', contextWindow: 16_384 });
+  assert.equal(spec.model.contextWindow, 16_384);
+  assert.deepEqual(validateSpec(spec), []);
+  assert.equal(createProvider(spec.model).capabilities!('gemma4:26b-nvfp4').contextWindow, 16_384);
+  // Without it the openai-compatible default applies.
+  const plain = getBlueprint('autonomous-coding').build({ provider: 'openai-compatible', model: 'gemma4:26b-nvfp4' });
+  assert.equal(createProvider(plain.model).capabilities!('gemma4:26b-nvfp4').contextWindow, 128_000);
+
+  assert.match(validateSpec({ ...spec, model: { ...spec.model, contextWindow: 512 } }).join('\n'), /contextWindow must be an integer/);
+  assert.match(validateSpec({ ...spec, model: { ...spec.model, provider: 'anthropic' } }).join('\n'), /only supported for provider openai-compatible/);
 });
