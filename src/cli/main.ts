@@ -96,6 +96,7 @@ function params(v: Record<string, any>): BlueprintParams {
 }
 
 async function loadSpec(ref: string, v: Record<string, any>): Promise<HarnessSpec> {
+  if (!ref) throw new Error('missing <spec.json|blueprint> argument (see: hforge --help)');
   if (ref.endsWith('.json')) {
     const spec = JSON.parse(readFileSync(ref, 'utf8')) as HarnessSpec;
     if (v.cwd) spec.environment.cwd = v.cwd;
@@ -108,6 +109,13 @@ async function loadSpec(ref: string, v: Record<string, any>): Promise<HarnessSpe
     return spec as HarnessSpec;
   }
   return getBlueprint(ref).build(params(v));
+}
+
+/** loadJournal() reads a missing file as an empty journal; the CLI must not mistake that for a run. */
+function journalFile(journal: string | undefined, usage: string): string {
+  if (!journal) throw new Error(`missing <journal.jsonl> argument (usage: ${usage})`);
+  if (!existsSync(journal)) throw new Error(`journal not found: ${journal}`);
+  return journal;
 }
 
 function print(obj: unknown, json: boolean) {
@@ -261,9 +269,11 @@ async function main(argv: string[]) {
       return;
     }
     case 'resume': {
-      const [ref, journal] = rest;
+      const [ref, journalArg] = rest;
+      const journal = journalFile(journalArg, 'hforge resume <spec.json|blueprint> <journal.jsonl>');
       const spec = await loadSpec(ref, v);
       const loaded = loadJournal(journal);
+      if (!loaded.events) throw new Error(`journal ${journal} contains no readable events; nothing to resume`);
       const input = resumeInput(loaded, { pending: 'interrupt' });
       if (!input) return print(`journal ${journal} shows a finished run (${loaded.result?.status}); nothing to resume`, false);
       const task = input.find((m) => m.meta?.kind === 'prompt' || m.meta?.kind === 'summary');
@@ -273,7 +283,7 @@ async function main(argv: string[]) {
       return;
     }
     case 'report': {
-      const [journal] = rest;
+      const journal = journalFile(rest[0], 'hforge report <journal.jsonl>');
       try {
         const telemetryModule = '../telemetry/index.ts';
         const mod: any = await import(telemetryModule);
