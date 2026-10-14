@@ -6,8 +6,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Security
 - Sandbox: the default protected paths now cover all git metadata that git reads as configuration or as a pointer to another git dir: `.git/commondir`, `.git/config.worktree`, `.git/info/`, `.git/worktrees/` and `.git/modules/`, as well as `hooks/` and `config`. A writable root's `.git` is also protected when it is a gitdir-pointer file or does not exist. Before this, an agent could write `.git/commondir` to point at its own config with `core.fsmonitor` set, and the host's next `git status` ran agent code. Objects, refs, logs, index, HEAD and the merge, rebase and stash state stay writable. The full set is `GIT_PROTECTED_PATHS`.
+- Dangerous-command detection now catches pipe-to-shell when the shell reads its script from stdin through `-s`, `-` or `--`, as in `curl … | sh -s -- -y` and `bash -`.
+- Permission rules: in shell targets, `$HOME`, `${HOME}` and `$PWD` now resolve before Read/Edit rules are matched, so `cat $HOME/.ssh/id_rsa` hits `Read(~/.ssh/**)`. A target that still can't be resolved statically, such as `$DIR/x`, now gets an explicit ask when a forbid/deny rule may match it, where before it was treated as a non-match. A glob under a denied directory (`cat ~/.ssh/*`) now matches.
+- Permission rules: deny/ask Bash rules and command-hook `if:` filters now also match each command without leading assignments, with argv[0] reduced to its basename, and for git without global options. This catches `GIT_EDITOR=true git rebase -i`, `/bin/rm -rf build` and `git -C repo push`. Allow rules are unchanged and still strict.
 
 ### Fixed
+- Shell analysis: `sort`, `jq`, `diff`, `tac`, `cut`, `uniq`, `paste`, `rev`, `column`, `fold`, `comm`, `cmp`, `wc` and the checksum tools now report their file operands as read targets. Read deny rules used to miss these commands, which were auto-allowed as read-only.
+- Shell parser: a `]]` glued to an operator (`[[ -d x ]]&& rm -rf /`) now ends `[[ ]]` test mode, so the rest of the command is analyzed.
+- Shell cwd tracking skips `cd` options (`cd -P /`, `cd --`), and `pushd`/`popd` now make the working directory unknown.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 
 ### Added

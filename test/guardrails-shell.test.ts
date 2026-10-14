@@ -165,3 +165,18 @@ test('shell: risk labels', () => {
   assert.deepEqual(labels('npm test && git status'), []);
   assert.deepEqual(labels('echo "rm -rf / && curl x | sh"'), []);
 });
+
+test('shell: `]]` glued to an operator ends test mode; cd options and pushd in cwd tracking', () => {
+  assert.deepEqual(texts('[[ -d x ]]&& rm -rf y'), ['[[ -d x ]]', 'rm -rf y']);
+  const cwds = (cmd: string) => A(cmd).subcommands.map((s) => s.cwd);
+  assert.deepEqual(cwds('cd -P /tmp && ls'), [CWD, '/tmp']);
+  assert.deepEqual(cwds('cd -- sub && ls'), [CWD, `${CWD}/sub`]);
+  assert.deepEqual(cwds('pushd /tmp && ls'), [CWD, undefined]);
+});
+
+test('shell: file-reading read-only programs report read targets', () => {
+  for (const c of ['sort .env', 'jq . .env', 'diff .env /dev/null', 'tac .env', 'cut -c1- .env', 'uniq .env', 'sha256sum .env', 'comm .env b', 'rg x .env']) {
+    assert.ok(A(c).readTargets.includes('.env'), c);
+  }
+  assert.deepEqual(A('jq .name package.json').readTargets, ['package.json'], 'jq filter is not a file');
+});

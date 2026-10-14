@@ -469,13 +469,16 @@ export function analyzeShell(command: string, opts: AnalyzeShellOptions = {}): S
   for (const sub of subcommands) {
     sub.cwd = cwd;
     if (sub.program === 'cd') {
-      const target = sub.argv[1];
+      let ti = 1;
+      while (/^-[LPe@]+$/.test(sub.argv[ti] ?? '')) ti++; // `cd -P /`: options are not the target
+      if (sub.argv[ti] === '--') ti++;
+      const target = sub.argv[ti];
       const t = (target ?? '~').replace(/^~(?=\/|$)/, home);
       // cd inside a subshell or nested command: later commands' directory is unknown (conservative).
-      if (sub.subshell || sub.via.length > 0 || sub.words[1]?.expansion || sub.words[1]?.subs.length || t === '-') cwd = undefined;
+      if (sub.subshell || sub.via.length > 0 || sub.words[ti]?.expansion || sub.words[ti]?.subs.length || t === '-') cwd = undefined;
       else if (t.startsWith('/')) cwd = path.normalize(t);
       else cwd = cwd === undefined ? undefined : path.resolve(cwd, t);
-    }
+    } else if (sub.program === 'pushd' || sub.program === 'popd') cwd = undefined; // directory stack: not tracked
     if (criticalRemoval(sub, sub.cwd, home, baseCwd)) critical = true;
   }
 

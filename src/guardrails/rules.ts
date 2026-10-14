@@ -38,7 +38,8 @@ import path from 'node:path/posix';
 import type { HarnessPlugin, PermissionResolver, SessionHandle, Tool, ToolCallInfo } from '../core/types.ts';
 import { decisionsFor, emitCustom, hookApproved, recordDecision } from './ledger.ts';
 import { compilePathPattern, expandHome, isInside, toolPaths } from './paths.ts';
-import { analyzeShellCached, type ShellAnalysis } from './shell.ts';
+import { analyzeShellCached, type ShellAnalysis, type SimpleCommand } from './shell.ts';
+import { gitParts } from './shell-labels.ts';
 
 export type RuleDecision = 'allow' | 'ask' | 'deny' | 'forbid';
 export type PermissionMode = 'default' | 'plan' | 'acceptEdits' | 'dontAsk' | 'autonomous';
@@ -180,9 +181,35 @@ function factsOf(call: Pick<ToolCallInfo, 'name' | 'input' | 'tool'>, ctx: RuleC
   };
 }
 
-/** Resolve shell targets; unresolvable ones (containing $ or globs) are returned as undefined. */
+/** Expand the variables a shell path can be resolved with statically: `$HOME`/`${HOME}` and `$PWD`/`${PWD}`. */
+function expandShellVars(t: string, ctx: RuleContext): string {
+  return t.replace(/^\$(?:HOME|\{HOME\})(?=\/|$)/, ctx.home).replace(/^\$(?:PWD|\{PWD\})(?=\/|$)/, ctx.cwd);
+}
+
+/** Resolve shell targets; unresolvable ones (other `$` expansions or globs) are returned as undefined. */
 function resolveShellTargets(targets: string[], ctx: RuleContext): Array<string | undefined> {
-  return targets.map((t) => (/[$`*?[]/.test(t) || t === '{}' ? undefined : path.resolve(ctx.cwd, expandHome(t, ctx.home))));
+  return targets.map((raw) => {
+    const t = expandShellVars(raw, ctx);
+    return /[$`*?[]/.test(t) || t === '{}' ? undefined : path.resolve(ctx.cwd, expandHome(t, ctx.home));
+  });
+}
+
+/**
+ * Forms a subcommand is matched in for deny/ask rules: the rule text, the full text, and argv
+ * normalized the way the program sees it — without leading assignments, argv[0] reduced to its
+ * basename (`/bin/rm` → `rm`), and git global options stripped (`git -C x push` → `git push`) —
+ * so `GIT_EDITOR=true git rebase -i` still matches `Bash(git rebase *)`.
+ */
+function denyMatchTexts(s: SimpleCommand): string[] {
+  const texts = [s.text, s.fullText];
+  if (s.argv.length) {
+    texts.push(s.argv.join(' '), [s.program, ...s.argv.slice(1)].join(' '));
+    if (s.program === 'git') {
+      const g = gitParts(s.argv);
+      texts.push(['git', g.sub, ...g.args].join(' '));
+    }
+  }
+  return texts;
 }
 
 function commandPattern(spec: string): RegExp {
@@ -202,8 +229,12 @@ function nameMatches(ruleTool: string, callName: string, aliases: Record<string,
   return ruleTool === callName;
 }
 
-/** Does `rule` match the call? `every` = allow semantics (all subcommands/paths), `any` = deny/ask semantics. */
-function matchRule(rule: ParsedRule, f: Facts, ctx: RuleContext, mode: 'every' | 'any'): boolean {
+/**
+ * Does `rule` match the call? `every` = allow semantics (all subcommands/paths), `any` = deny/ask
+ * semantics. `'maybe'` (any mode only): a shell path target could not be resolved statically
+ * (`cat $DIR/id_rsa`), so the rule may match — callers must not treat that as a non-match.
+ */
+function matchRule(rule: ParsedRule, f: Facts, ctx: RuleContext, mode: 'every' | 'any'): boolean | 'maybe' {
   const aliases = ctx.aliases ?? DEFAULT_TOOL_ALIASES;
   const direct = nameMatches(rule.tool, f.name, aliases);
   const crossShell = mode === 'any' && !!rule.specifier && (rule.kind === 'read' || rule.kind === 'edit') && f.isShell;
@@ -218,20 +249,25 @@ function matchRule(rule: ParsedRule, f: Facts, ctx: RuleContext, mode: 'every' |
       const re = commandPattern(spec);
       const cmds = a.subcommands.filter((s) => s.text !== '');
       if (mode === 'every') return !a.unparseable && cmds.length > 0 && cmds.every((s) => re.test(s.text));
-      return cmds.some((s) => re.test(s.text) || re.test(s.fullText)) || re.test(a.command.trim().replace(/\s+/g, ' '));
+      return cmds.some((s) => denyMatchTexts(s).some((t) => re.test(t))) || re.test(a.command.trim().replace(/\s+/g, ' '));
     }
     case 'read':
     case 'edit': {
       const pred = compilePathPattern(spec, ctx.cwd, ctx.home);
       let targets: Array<string | undefined>;
+      let dynamic = false;
       if (f.isShell && !direct) {
         const a = f.shell;
         if (!a) return false;
-        targets = resolveShellTargets(rule.kind === 'edit' ? a.writeTargets : [...a.readTargets, ...a.writeTargets], ctx);
+        const raw = (rule.kind === 'edit' ? a.writeTargets : [...a.readTargets, ...a.writeTargets]).map((t) => expandShellVars(t, ctx));
+        targets = resolveShellTargets(raw, ctx);
+        dynamic = raw.some((t) => /[$`]/.test(t));
+        // A glob under a denied directory (`cat ~/.ssh/*`) matches `~/.ssh/**` when taken literally.
+        if (mode === 'any') for (const t of raw) if (/[*?[]/.test(t) && !/[$`]/.test(t)) targets.push(path.resolve(ctx.cwd, expandHome(t, ctx.home)));
       } else targets = f.paths;
       const known = targets.filter((t): t is string => t !== undefined);
-      if (!known.length) return false;
-      return mode === 'every' ? known.length === targets.length && known.every(pred) : known.some(pred);
+      if (mode === 'every') return known.length > 0 && known.length === targets.length && known.every(pred);
+      return known.some(pred) || (dynamic ? 'maybe' : false);
     }
     case 'fetch': {
       const url = typeof f.input.url === 'string' ? f.input.url : undefined;
@@ -283,7 +319,7 @@ function allowCoverage(allow: ParsedRule[], f: Facts, ctx: RuleContext): ParsedR
     }
     return [...used];
   }
-  const r = applicable.find((x) => matchRule(x, f, ctx, 'every'));
+  const r = applicable.find((x) => matchRule(x, f, ctx, 'every') === true);
   return r ? [r] : undefined;
 }
 
@@ -330,10 +366,10 @@ export function validateRules(lists: RuleLists, opts: { cwd?: string; home?: str
   for (const rule of Object.values(parsed).flat()) {
     const mode = rule.decision === 'allow' ? 'every' : 'any';
     for (const t of rule.tests?.match ?? []) {
-      if (!matchRule(rule, factsOf(asCall(testCallFor(rule, t, aliases)), ctx), ctx, mode)) errors.push(`${rule.decision} "${rule.source}": expected to match ${JSON.stringify(t)}`);
+      if (matchRule(rule, factsOf(asCall(testCallFor(rule, t, aliases)), ctx), ctx, mode) !== true) errors.push(`${rule.decision} "${rule.source}": expected to match ${JSON.stringify(t)}`);
     }
     for (const t of rule.tests?.notMatch ?? []) {
-      if (matchRule(rule, factsOf(asCall(testCallFor(rule, t, aliases)), ctx), ctx, mode)) errors.push(`${rule.decision} "${rule.source}": expected NOT to match ${JSON.stringify(t)}`);
+      if (matchRule(rule, factsOf(asCall(testCallFor(rule, t, aliases)), ctx), ctx, mode) !== false) errors.push(`${rule.decision} "${rule.source}": expected NOT to match ${JSON.stringify(t)}`);
     }
   }
   if (errors.length) throw new RuleValidationError(errors);
@@ -358,7 +394,7 @@ export function ruleMatchesCall(ruleText: string, call: Pick<ToolCallInfo, 'name
   const rule = parseRule(ruleText, 'ask', ctx.aliases);
   const facts = factsOf(call, ctx);
   if (facts.shell?.unparseable) return nameMatches(rule.tool, call.name, ctx.aliases ?? DEFAULT_TOOL_ALIASES); // fail toward running the hook
-  return matchRule(rule, facts, ctx, 'any');
+  return matchRule(rule, facts, ctx, 'any') !== false; // 'maybe' also runs the hook
 }
 
 export interface PermissionVerdict {
@@ -400,7 +436,7 @@ export function createPermissionEngine(opts: PermissionEngineOptions = {}): Perm
     evaluate(call, rawCtx, mode = 'default') {
       const ctx: RuleContext = { aliases, maxCommandLength: opts.maxCommandLength, ...rawCtx };
       const f = factsOf(call, ctx);
-      const first = (list: ParsedRule[], m: 'every' | 'any') => list.find((r) => matchRule(r, f, ctx, m));
+      const first = (list: ParsedRule[], m: 'every' | 'any') => list.find((r) => matchRule(r, f, ctx, m) === true);
       const isProtected = (abs: string) => (opts.protectedPaths ?? DEFAULT_PROTECTED_PATHS).some((p) => compilePathPattern(p, ctx.cwd, ctx.home)(abs));
       const command = f.shell ? `\`${f.shell.command.length > 200 ? f.shell.command.slice(0, 200) + '…' : f.shell.command}\`` : call.name;
 
@@ -416,6 +452,9 @@ export function createPermissionEngine(opts: PermissionEngineOptions = {}): Perm
       if (mode === 'plan' && !readOnlyCall && !planTools.has(call.name)) {
         return { decision: 'deny', forbidden: false, explicit: true, source: 'plan-mode', reason: `Plan mode: only read-only actions are allowed, so ${command} was not run. Finish investigating, then present your plan instead of making changes.` };
       }
+      // A forbid/deny rule that may match an unresolvable target (`cat $DIR/.env`) needs approval, never a silent pass.
+      r = [...rules.forbid, ...rules.deny].find((x) => matchRule(x, f, ctx, 'any') === 'maybe');
+      if (r) return { decision: 'ask', forbidden: false, explicit: true, source: 'ask', rule: r.source, reason: `${command} has a path that cannot be resolved statically and may match ${r.decision} rule ${r.source}${why(r)}, so it needs approval. Use literal paths.` };
       r = first(rules.ask, 'any');
       if (r) return { decision: 'ask', forbidden: false, explicit: true, source: 'ask', rule: r.source, reason: `${command} matches ask rule ${r.source}${why(r)} and needs approval.` };
       if (f.shell && (f.shell.unparseable || f.shell.tooLong)) {
