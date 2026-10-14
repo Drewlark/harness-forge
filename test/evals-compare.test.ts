@@ -261,3 +261,30 @@ test('variantLabels keeps unique spec names and labels shared ones by file name'
   // Same file name in two directories still yields distinct labels.
   assert.deepEqual(variantLabels([{ ref: 'x/h.json', name: 'n' }, { ref: 'y/h.json', name: 'n' }]), ['h', 'n#2']);
 });
+
+test('unfinished trials are reported separately and fail under requireFinished', async () => {
+  // The agent writes a correct answer, then hangs until the trial times out: graders pass the workspace.
+  const task: EvalTask = { id: 'slow', prompt: 'write answer.txt', timeoutMs: 100, graders: [fileContainsGrader('answer.txt', /42/)] };
+  const slowSuite = defineSuite('slow', [task]);
+  const writesThenHangs: HarnessFactory = (_t, env) => ({
+    provider: new ScriptedProvider([
+      { toolCalls: [{ name: 'write', input: { path: 'answer.txt', content: '42\n' } }] },
+      (req) => new Promise((_, reject) => req.signal?.addEventListener('abort', () => reject(new Error('Request was aborted.')), { once: true })),
+    ]),
+    model: 'local',
+    env,
+    tools: fsTools(),
+  });
+  const lenient = await compareHarnesses({ suite: slowSuite, trials: 2, variants: { slow: writesThenHangs } });
+  assert.equal(lenient.rows[0].pass1.estimate, 1);
+  assert.equal(lenient.rows[0].unfinished, 2);
+  assert.equal(lenient.rows[0].unfinishedPassed, 2);
+  assert.match(lenient.markdown, /Unfinished trials \(timed out or crashed\): `slow` 2\/2, 2 passed by the graders anyway/);
+
+  const strict = await runEval({ suite: slowSuite, trials: 1, harness: writesThenHangs, requireFinished: true });
+  assert.equal(strict.trials[0].status, 'aborted');
+  assert.equal(strict.trials[0].pass, false);
+  assert.equal(strict.trials[0].graders[0].pass, true);
+  assert.equal(strict.summary.unfinishedPassed, 0);
+  assert.match(renderEvalSummary(strict), /Unfinished \(passed anyway\) \| 1 \(0\)/);
+});

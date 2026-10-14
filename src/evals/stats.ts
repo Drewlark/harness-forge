@@ -365,6 +365,14 @@ export const RECOMMENDED_TRIALS = { development: 3, release: 5, releaseHigh: 10 
 // Trial summaries
 // ---------------------------------------------------------------------------
 
+/**
+ * Statuses where the harness lost control of the run: the trial timed out or the loop
+ * crashed. Graders still score whatever the workspace holds, so an unfinished trial can
+ * pass (the agent wrote correct code and was still checking it). Reports show these
+ * separately; `requireFinished` counts them as failures.
+ */
+export const UNFINISHED_STATUSES: ReadonlySet<string> = new Set(['aborted', 'error']);
+
 /** Minimal trial shape the summaries need (EvalResults trials satisfy it). */
 export interface TrialLike {
   taskId: string;
@@ -395,6 +403,10 @@ export interface EvalSummary {
   meanTurns: number;
   durationMs: { mean: number; p50: number; p95: number };
   statusCounts: Record<string, number>;
+  /** Trials that timed out or crashed (UNFINISHED_STATUSES), infra errors excluded. */
+  unfinished: number;
+  /** Of those, how many the graders passed anyway. */
+  unfinishedPassed: number;
 }
 
 export function groupByTask<T extends { taskId: string }>(trials: readonly T[]): Map<string, T[]> {
@@ -462,5 +474,7 @@ export function summarizeTrials(trials: readonly TrialLike[], opts: { ks?: numbe
     meanTurns: usable.length ? mean(usable.map((t) => t.turns)) : 0,
     durationMs: { mean: durations.length ? mean(durations) : 0, p50: durations.length ? percentileOfSorted(durations, 0.5) : 0, p95: durations.length ? percentileOfSorted(durations, 0.95) : 0 },
     statusCounts,
+    unfinished: usable.filter((t) => UNFINISHED_STATUSES.has(t.status)).length,
+    unfinishedPassed: usable.filter((t) => UNFINISHED_STATUSES.has(t.status) && t.pass).length,
   };
 }

@@ -29,6 +29,9 @@ export interface VariantRow {
   meanTurns: number;
   p50DurationMs: number;
   infraErrorRate: number;
+  /** Trials that timed out or crashed, and how many of those the graders passed anyway. */
+  unfinished: number;
+  unfinishedPassed: number;
   pareto: boolean;
   vsBaseline?: PairedComparison;
 }
@@ -113,6 +116,8 @@ export function compareResults(results: Record<string, EvalResults>, opts: { bas
       meanTurns: s.meanTurns,
       p50DurationMs: s.durationMs.p50,
       infraErrorRate: s.infraErrorRate,
+      unfinished: s.unfinished,
+      unfinishedPassed: s.unfinishedPassed,
       pareto: front.has(name),
       ...(name !== baseline ? { vsBaseline: pairedComparison(baseRates, taskRates(r.trials, metric), { seed: opts.seed }) } : {}),
     };
@@ -156,6 +161,14 @@ export function renderComparisonMarkdown(report: ComparisonReport, title?: strin
   );
   const infra = report.rows.filter((r) => r.infraErrorRate > 0);
   if (infra.length) out.push(`Infra error rates: ${infra.map((r) => `\`${r.name}\` ${pct(r.infraErrorRate)}`).join(', ')}`, '');
+  const unfinished = report.rows.filter((r) => r.unfinished > 0);
+  if (unfinished.length) {
+    out.push(
+      `Unfinished trials (timed out or crashed): ${unfinished.map((r) => `\`${r.name}\` ${r.unfinished}/${r.trials}${r.unfinishedPassed ? `, ${r.unfinishedPassed} passed by the graders anyway` : ''}`).join('; ')}.` +
+        (unfinished.some((r) => r.unfinishedPassed) ? ' Graders score the workspace a trial leaves, so these count as passes unless the eval runs with requireFinished.' : ''),
+      '',
+    );
+  }
 
   out.push('## Per-task results', '');
   const names = report.rows.map((r) => r.name);
@@ -184,6 +197,7 @@ export function renderEvalSummary(results: EvalResults): string {
         ['Duration p50 / p95', `${fmtMs(s.durationMs.p50)} / ${fmtMs(s.durationMs.p95)}`],
         ['Infra error rate', pct(s.infraErrorRate)],
         ['Statuses', Object.entries(s.statusCounts).map(([k2, v]) => `${k2}: ${v}`).join(', ')],
+        ['Unfinished (passed anyway)', `${s.unfinished} (${s.unfinishedPassed})`],
       ],
     ),
     '',
