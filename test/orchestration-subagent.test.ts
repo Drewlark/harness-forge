@@ -246,3 +246,14 @@ test('subagent: invalid structured output is reported as an error, concurrency i
   release();
   assert.equal(sem.inUse, 0);
 });
+
+test('spawnSubagent: explicit budget limits apply when the parent has no budget pool', async () => {
+  const env = new MemoryEnvironment({ 'a.txt': 'x' });
+  const steps = Array.from({ length: 5 }, () => ({ toolCalls: [{ name: 'ls', input: { path: '.' } }] }));
+  const child = new ScriptedProvider([...steps, { text: 'done' }]);
+  const def: SubagentDefinition = { name: 'w', description: 'd', system: 's', tools: fsTools(), readOnly: true, provider: child, budget: { limits: { maxTurns: 1 } } };
+  const root = new Session({ name: 'root', provider: new ScriptedProvider([]), model: 'm', env });
+  const r = await spawnSubagent(root, def, 'go');
+  assert.equal(r.status, 'budget_exceeded');
+  assert.ok(child.requests.length <= 2, `child made ${child.requests.length} model calls`);
+});

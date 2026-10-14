@@ -25,6 +25,8 @@
  *  - Budget: if the parent has `budget.pool` in state (budgetGovernor), the
  *    child shares it (default) or carves a fraction of what remains. Spend
  *    always rolls up. A child is not started once the pool is exhausted.
+ *    Without a parent pool, a definition's explicit `budget.limits` still get
+ *    a pool of their own.
  *  - Result: validated structured output (JSON) when `outputSchema` is set,
  *    else the final text capped at `maxResultTokens` (default 2000). Longer
  *    text is spilled in full to `.harness/subagents/<sessionId>.md` in the
@@ -74,7 +76,7 @@ export interface SubagentDefinition {
   isolation?: 'shared' | 'fork';
   /** Keep only tools annotated readOnly. Read-only subagents are safe to run in parallel. */
   readOnly?: boolean;
-  /** Relation to the parent's BudgetPool. Default 'share'. */
+  /** Relation to the parent's BudgetPool. Default 'share'. Explicit `limits` apply even when the parent has no pool. */
   budget?: 'share' | { fraction?: number; limits?: BudgetLimits };
   /** Extra AgentConfig fields (hooks, middleware, context, reasoning, pricing, …). */
   config?: Partial<Omit<AgentConfig, 'provider' | 'model' | 'env' | 'parent' | 'signal' | 'system' | 'tools'>>;
@@ -237,6 +239,10 @@ export async function spawnSubagent(parent: SessionHandle, def: SubagentDefiniti
     let childPool: BudgetPool | undefined;
     if (pool) {
       childPool = def.budget && def.budget !== 'share' ? carvePool(pool, def.budget) : pool;
+      plugins.push(budgetGovernor({ pool: childPool }));
+    } else if (def.budget && def.budget !== 'share' && def.budget.limits && Object.values(def.budget.limits).some((v) => v)) {
+      // No parent pool to carve from: still honor the definition's own explicit limits.
+      childPool = new BudgetPool({ ...def.budget.limits });
       plugins.push(budgetGovernor({ pool: childPool }));
     }
     const framing = opts.framing === false ? '' : typeof opts.framing === 'string' ? opts.framing : DEFAULT_FRAMING;

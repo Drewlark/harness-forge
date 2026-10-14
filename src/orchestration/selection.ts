@@ -164,7 +164,9 @@ export interface BestOfNOptions {
   judge?: PairwiseJudge;
   /**
    * Base environment: forked per candidate, verified in, and the adoption target.
-   * Without it, candidates run in whatever environment their runner configures (shared if it is the same one).
+   * Without it, candidates run in whatever environment their runner configures (shared if it is the same one),
+   * and verifiers run against an empty MemoryEnvironment: only `finalText`-based verifiers are meaningful then.
+   * Pass `env` when verifiers read files or run commands.
    */
   env?: Environment;
   /** Fork `env` per candidate. Default true when `env.fork` exists. */
@@ -214,6 +216,7 @@ export function bestOfN(opts: BestOfNOptions): TopologyRunner<BestOfNResult> {
   return async (input, ctx = {}) => {
     const startedAt = Date.now();
     const fork = !!opts.env?.fork && (opts.envFork ?? true);
+    if (!opts.env && method === 'verifier') emitProgress(ctx, T, 'degraded', { detail: 'no `env`: verifiers run in an empty MemoryEnvironment, so file/command verifiers cannot see candidate work; pass `env`' });
     if (opts.env && !fork && opts.n > 1) emitProgress(ctx, T, 'degraded', { detail: 'candidates share one environment (no fork); environment-based verification cannot tell them apart' });
     emitProgress(ctx, T, 'start', { n: opts.n, fork, select: typeof method === 'function' ? 'custom' : method });
 

@@ -294,14 +294,20 @@ export class Semaphore {
   }
 }
 
-/** Bounded-concurrency map that preserves input order. */
+/** Bounded-concurrency map that preserves input order. After the first rejection no new items are started. */
 export async function mapConcurrent<T, R>(items: T[], concurrency: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
+  let failed = false;
   const workers = Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i], i);
+      try {
+        out[i] = await fn(items[i], i);
+      } catch (e) {
+        failed = true; // the map rejects anyway: don't launch (and pay for) more work
+        throw e;
+      }
     }
   });
   await Promise.all(workers);

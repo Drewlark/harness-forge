@@ -13,9 +13,12 @@ import {
   debate,
   evaluatorOptimizer,
   llmPairwiseJudge,
+  mapConcurrent,
   mapReduce,
+  normalizeAnswer,
   orchestratorWorkers,
   parallel,
+  parseRoute,
   pipeline,
   router,
   syntheticResult,
@@ -304,4 +307,41 @@ test('tournament: pairwise Elo ranking with a judge', async () => {
   const r2 = await tournament({ candidates: many, judge, pairing: 'swiss' })('q');
   assert.equal(r2.winner, 9);
   assert.ok(r2.matches.length < 45, 'swiss plays fewer matches than round-robin');
+});
+
+test('parseRoute: free text picks the route mentioned first, not the longest name', () => {
+  const names = ['code', 'billing'];
+  assert.equal(parseRoute('code — this is a stack trace question, not billing', names), 'code');
+  assert.equal(parseRoute('Route: billing (not code)', names), 'billing');
+  assert.equal(parseRoute('billing support please', ['billing', 'billing support']), 'billing support', 'longer name wins at the same position');
+  assert.equal(parseRoute('neither', names), null);
+});
+
+test('normalizeAnswer: the final Answer line wins over a quoted peer answer', () => {
+  assert.equal(normalizeAnswer("Agent 2's answer: 41 is off by one because of the fencepost.\nI re-checked the loop bounds.\nAnswer: 42"), '42');
+  assert.equal(normalizeAnswer('Reasoning...\n> Final answer: Paris.'), 'paris');
+  assert.equal(normalizeAnswer("Agent 1's answer: 7 — but my answer: 8"), '8', 'last inline match when no line starts with Answer');
+  assert.equal(normalizeAnswer('just 5'), 'just 5');
+});
+
+test('mapConcurrent: stops launching new items after the first failure', async () => {
+  const started: number[] = [];
+  const run = mapConcurrent([0, 1, 2, 3, 4, 5], 2, async (i) => {
+    started.push(i);
+    await new Promise((r) => setTimeout(r, i === 0 ? 1 : 5));
+    if (i === 0) throw new Error('boom');
+    return i;
+  });
+  await assert.rejects(run, /boom/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(started, [0, 1], 'no branch started after the failure');
+});
+
+test('bestOfN: verifier selection without env reports that verifiers cannot see candidate files', async () => {
+  const events: TopologyEvent[] = [];
+  const candidate = scripted(() => 'done').runner;
+  const verifier = customVerifier('file', async ({ env }) => env.exists('out.txt'));
+  const r = await bestOfN({ n: 2, candidate, verifiers: [verifier] })('q', { progress: (e) => events.push(e) });
+  assert.equal(r.candidates.every((c) => !c.pass), true);
+  assert.ok(events.some((e) => e.phase === 'degraded' && /no `env`/.test(String(e.data?.detail))));
 });

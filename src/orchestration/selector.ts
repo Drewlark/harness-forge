@@ -412,7 +412,7 @@ export async function llmProfileTask(provider: ModelProvider, model: string, des
   const out: TaskProfile = { ...heuristic, sources: { ...heuristic.sources } };
   const target = out as unknown as Record<string, unknown>;
   for (const [field, kind] of LLM_FIELDS) {
-    if (hints[field] !== undefined) continue;
+    if (hints[field] !== undefined || out.sources[field] === 'hint') continue;
     const v = parsed[field];
     const ok =
       kind === 'number01'

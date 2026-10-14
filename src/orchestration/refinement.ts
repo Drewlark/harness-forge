@@ -245,7 +245,10 @@ export interface DebateResult extends RunResult {
 }
 
 export function normalizeAnswer(text: string): string {
-  const m = text.match(/(?:final answer|answer)\s*[:\-]\s*(.+)\s*$/im);
+  // Prefer the last line-anchored "Answer:" line, then the last inline one, so a quoted
+  // peer answer ("Agent 2's answer: 41") earlier in the text doesn't decide the vote.
+  const last = (re: RegExp) => [...text.matchAll(re)].at(-1);
+  const m = last(/^[\s*_>#-]*(?:final answer|answer)[\s*_]*[:\-]\s*(.+?)\s*$/gim) ?? last(/^.*(?:final answer|answer)\s*[:\-]\s*(.+?)\s*$/gim);
   const core = m ? m[1] : text.trim().split('\n').filter((l) => l.trim()).pop() ?? '';
   return core.toLowerCase().replace(/\s+/g, ' ').replace(/[.!?\s]+$/, '').trim();
 }
