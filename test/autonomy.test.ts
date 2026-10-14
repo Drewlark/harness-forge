@@ -746,6 +746,7 @@ test('gitCheckpoints does not commit the enclosing repository from a subdirector
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
 test('protectedPaths also inspects bash_background commands', async () => {
   const env = new MemoryEnvironment({ 'tests/a.test.ts': 'assert(1)' }).onExec(() => ({ exitCode: 0, stdout: '', stderr: '', durationMs: 0 }));
   const provider = new ScriptedProvider([{ toolCalls: [{ name: 'bash_background', input: { command: 'echo x > tests/a.test.ts' } }] }, { text: 'ok' }]);

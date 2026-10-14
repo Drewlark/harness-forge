@@ -178,17 +178,12 @@ export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
           const root = canonicalPath(env.cwd);
           let targets: Target[] = [];
           if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input).map((t) => ({ base: env.cwd, path: t, deep: true }));
-          else if ((opts.shell ?? true) && name === 'bash' && typeof (input as any)?.command === 'string') {
+          else if ((opts.shell ?? true) && SHELL_TOOLS.has(name) && typeof (input as any)?.command === 'string') {
             const cwd = typeof (input as any).cwd === 'string' ? path.resolve(env.cwd, (input as any).cwd) : env.cwd;
             targets = shellTargets((input as any).command, cwd);
           }
           const hit = targets.find((t) => isProtected(root, path.resolve(t.base, t.path), t.deep));
           if (hit) return { decision: 'deny', reason: `${hit.path} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
-          let targets: string[] = [];
-          if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input);
-          else if ((opts.shell ?? true) && SHELL_TOOLS.has(name) && typeof (input as any)?.command === 'string') targets = shellWriteTargets((input as any).command);
-          const hit = targets.find((t) => isProtected(env, t));
-          if (hit) return { decision: 'deny', reason: `${hit} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
         },
       },
     ],

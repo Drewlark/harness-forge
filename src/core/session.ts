@@ -402,7 +402,6 @@ export class Session implements SessionHandle {
           if (this.continuations < (cfg.maxContinuations ?? 3)) {
             this.continuations++;
             continued = finalText;
-            this.pending.push({ text: 'Your previous response was cut off by the output limit. Continue exactly where you left off.', kind: 'nudge', source: 'loop' });
             // A response that spent the whole output budget reasoning has nothing visible to continue, and
             // OpenAI-compatible endpoints do not replay reasoning, so "continue where you left off" is
             // meaningless to the model and tends to restart the same long deliberation.

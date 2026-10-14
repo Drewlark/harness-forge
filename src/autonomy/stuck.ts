@@ -155,12 +155,10 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
           const { call, result } = payload;
           const st = stateOf(session);
           const key = hash({ n: call.name, i: call.input });
-          st.recentCalls.push(key);
-          if (st.recentCalls.length > repeatWindow) st.recentCalls.shift();
           // ToolAnnotations.repeatable (polling: sleep/think/wait) is exempt from repeat detection; errors still count below.
           if (call.tool?.annotations?.repeatable !== true) {
-            recentCalls.push(key);
-            if (recentCalls.length > repeatWindow) recentCalls.shift();
+            st.recentCalls.push(key);
+            if (st.recentCalls.length > repeatWindow) st.recentCalls.shift();
           }
 
           const changed = (result.meta?.filesChanged as string[] | undefined) ?? [];

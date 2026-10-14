@@ -281,6 +281,7 @@ test('the token estimate after an empty response counts the next appended messag
   });
   await s.run('go');
   assert.ok(tokens[1] > 10_000, `estimate ${tokens[1]}`);
+});
 test('max_tokens with only reasoning gets an act-now nudge, not "continue where you left off"', async () => {
   const env = new MemoryEnvironment();
   const seen: string[] = [];
