@@ -16,6 +16,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Shell cwd tracking skips `cd` options (`cd -P /`, `cd --`), and `pushd`/`popd` now make the working directory unknown.
 - `planFreeze`: a step is now reserved when the call is checked and released if the call fails or a later hook denies it, so `max_calls` holds for parallel calls in one round. With the default `allowReplan: 'before-untrusted'`, the plugin now tracks untrusted tool results itself, so replanning closes after untrusted input even without `ruleOfTwo`.
 - `quarantinedTool`: when extraction fails, the error shown to the privileged agent names only the schema paths that failed, with undeclared keys shown as `*`. It no longer quotes extractor values or keys, which can carry injected text.
+- `actionMonitor`: an oversized tool input is no longer cut at 6,000 characters, where padding in one field could hide later fields. The monitor now sees short fields first, with long string values elided in the middle. If the input still doesn't fit, a low score doesn't clear the call: it needs approval in deny mode and raises an alert in flag mode.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 
 ### Added

