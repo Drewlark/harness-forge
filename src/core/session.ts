@@ -403,6 +403,13 @@ export class Session implements SessionHandle {
             this.continuations++;
             continued = finalText;
             this.pending.push({ text: 'Your previous response was cut off by the output limit. Continue exactly where you left off.', kind: 'nudge', source: 'loop' });
+            // A response that spent the whole output budget reasoning has nothing visible to continue, and
+            // OpenAI-compatible endpoints do not replay reasoning, so "continue where you left off" is
+            // meaningless to the model and tends to restart the same long deliberation.
+            const text = finalText.trim()
+              ? 'Your previous response was cut off by the output limit. Continue exactly where you left off.'
+              : 'Your previous response used the whole output limit on reasoning and produced no answer or tool call; that reasoning may not be visible to you now. Act on what you know: make the next tool call or write the answer, and keep any further reasoning short.';
+            this.pending.push({ text, kind: 'nudge', source: 'loop' });
             continue;
           }
         }

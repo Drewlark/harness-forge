@@ -92,6 +92,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
         // content may be null only alongside tool_calls (e.g. a reasoning-only turn has neither).
+        // null content is only valid alongside tool calls; a reasoning-only turn (thinking parts are not
+        // replayed here) would otherwise be rejected (Ollama: "invalid message content type: <nil>").
         messages.push({ role: 'assistant', content: text || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
         continue;
       }
