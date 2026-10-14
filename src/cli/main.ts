@@ -14,7 +14,7 @@
  *   hforge report <journal.jsonl>
  *   hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]
  *   hforge design "<task>" [hints] [--context "repo notes"] [--out spec.json]   (LLM designer, validated against the catalog)
- *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M]  (paired comparison report)
+ *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--require-finished]  (paired comparison report)
  */
 import { parseArgs } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -71,6 +71,7 @@ const OPTIONS = {
   trials: { type: 'string' },
   concurrency: { type: 'string' },
   'trial-minutes': { type: 'string' },
+  'require-finished': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -332,7 +333,7 @@ async function main(argv: string[]) {
     case 'eval': {
       const [suiteDir] = rest;
       const specs: string[] = v.spec ?? [];
-      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--json]');
+      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--require-finished] [--json]');
       const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown, variantLabels } = await import('../evals/index.ts');
       const suite = await loadSuiteDir(suiteDir);
       if (!suite.tasks.length) throw new Error(`no tasks found in ${suiteDir} (expected <task>/instruction.md subdirectories)`);
@@ -350,6 +351,7 @@ async function main(argv: string[]) {
         // Local models serve one request at a time: use --concurrency 1 so timeouts measure the model, not the queue.
         concurrency: v.concurrency ? Number(v.concurrency) : undefined,
         timeoutMs: v['trial-minutes'] ? Number(v['trial-minutes']) * 60_000 : undefined,
+        requireFinished: v['require-finished'],
         envFactory: undefined,
       } as any);
       print(v.json ? report : renderComparisonMarkdown(report), Boolean(v.json));

@@ -22,7 +22,8 @@
  *    the session (status 'aborted'). `budgetPerTrial` adds a budgetGovernor plugin.
  *  - Events are collected in memory per trial (and to `journalDir/<harness>/<task>.tN.jsonl`
  *    via jsonlJournal when set); graders see them via GradeContext.events.
- *  - pass = all required graders pass; score = weighted grader mean (graders.ts).
+ *  - pass = all required graders pass; score = weighted grader mean (graders.ts). With
+ *    `requireFinished`, aborted/errored trials fail regardless of graders.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -35,7 +36,7 @@ import { LocalEnvironment } from '../env/local.ts';
 import { budgetGovernor, type BudgetLimits } from '../autonomy/budget.ts';
 import { jsonlJournal } from '../autonomy/journal.ts';
 import { combineGrades, runGraders, type GradedResult } from './graders.ts';
-import { summarizeTrials, type EvalSummary } from './stats.ts';
+import { summarizeTrials, UNFINISHED_STATUSES, type EvalSummary } from './stats.ts';
 import type { EvalSuite, EvalTask } from './suite.ts';
 
 export interface TrialInfo {
@@ -72,6 +73,12 @@ export interface RunEvalOptions {
   signal?: AbortSignal;
   onTrial?: (t: TrialResult) => void | Promise<void>;
   stats?: { ks?: number[]; seed?: number; iterations?: number; includeInfraErrors?: boolean };
+  /**
+   * Count trials that timed out or crashed (status aborted/error) as failures even when the
+   * graders pass the workspace they left. Default false: graders decide, and reports show
+   * unfinished trials separately.
+   */
+  requireFinished?: boolean;
 }
 
 export interface TrialResult {
@@ -215,7 +222,10 @@ export async function runTrial(task: EvalTask, trial: number, opts: RunEvalOptio
 
     const gStart = Date.now();
     const graded = await runGraders(task.graders, { env: agentEnv, finalText: result.finalText, task, trial, result, events }, { timeoutMs: opts.graderTimeoutMs });
-    const { pass, score } = combineGrades(graded, result);
+    const grade = combineGrades(graded, result);
+    const unfinished = opts.requireFinished && UNFINISHED_STATUSES.has(result.status);
+    const pass = grade.pass && !unfinished;
+    const score = unfinished ? 0 : grade.score;
     const u = result.usage ?? emptyTotals();
     return {
       ...base,
