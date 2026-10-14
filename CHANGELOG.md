@@ -6,6 +6,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- `runCliOuterLoop` episodes are reported as episode sessions again: they no longer carry the `['outer-loop', 'episode-N']` agent path that made the run report count them as subagents (0 turns, no final answer) and left `exportTrajectory` without a root session.
+- The Codex parser emits each turn's assistant text after the turn's `model.response` (one message per turn), so trajectory and ATIF exports produce one agent step per turn with that turn's text instead of shifted, duplicated steps.
+- `spawnLines` no longer waits for background grandchildren holding the CLI's stdout: once the CLI exits it waits `exitGraceMs` (default 2 s), terminates the leftover process group and settles with the real exit code, instead of reporting a finished run as timed out (Codex: `budget_exceeded`) or hanging without a timeout.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

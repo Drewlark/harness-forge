@@ -47,6 +47,12 @@ export interface SpawnLinesOptions {
   timeoutMs?: number;
   /** Delay between SIGTERM and SIGKILL. Default 5000. */
   killGraceMs?: number;
+  /**
+   * After the CLI exits, how long to wait for its stdout/stderr to close before killing whatever is
+   * left in its process group (background helpers that inherited the pipes) and settling with the
+   * real exit code. Default 2000.
+   */
+  exitGraceMs?: number;
   onLine: (line: string) => void;
   onStderr?: (chunk: string) => void;
 }
@@ -134,6 +140,21 @@ export function spawnLines(file: string, args: string[], opts: SpawnLinesOptions
     });
     child.stdin.on('error', () => {});
     child.on('close', (code, sig) => settle(code, sig));
+    // 'close' waits for every holder of stdout/stderr — including grandchildren the CLI left running
+    // in the background (MCP servers, dev servers, hooks) — so a finished run could otherwise sit
+    // until the timeout (reported as timed out) or forever. Once the CLI itself has exited, give the
+    // pipes a short grace to drain, then reap its process group and settle with the real exit code.
+    child.on('exit', (code, sig) => {
+      if (timeout) clearTimeout(timeout);
+      setTimeout(() => {
+        if (settled) return;
+        killGroup('SIGTERM');
+        setTimeout(() => killGroup('SIGKILL'), opts.killGraceMs ?? 5000).unref?.();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(code, sig);
+      }, opts.exitGraceMs ?? 2000);
+    });
     if (opts.stdin !== undefined) child.stdin.end(opts.stdin);
     else child.stdin.end();
   });

@@ -133,7 +133,6 @@ export async function runCliOuterLoop(opts: CliOuterLoopOptions): Promise<OuterL
       sinks: opts.sinks,
       timeoutMs: Math.min(...timeouts),
       maxBudgetUsd: caps.length ? Math.min(...caps) : undefined,
-      agentPath: ['outer-loop', `episode-${episode}`],
     });
     recordEpisodeUsage(pool, result);
     if (result.status === 'aborted' && opts.signal?.aborted) {
