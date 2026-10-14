@@ -28,6 +28,7 @@ export function ralphDefaults(r: RalphSpec) {
     maxBudgetUsdPerIteration: r.maxBudgetUsdPerIteration ?? 5,
     maxTotalUsd: r.maxTotalUsd ?? 50,
     maxHours: r.maxHours ?? 8,
+    killFile: r.killFile,
     iterationTimeoutMin: r.iterationTimeoutMin ?? 45,
     maxConsecutiveFailures: r.maxConsecutiveFailures ?? 5,
     // CLI --permission-mode spells the default mode "manual".
@@ -53,6 +54,7 @@ export function renderRalphScript(spec: OverlaySpec): string {
   const n = normalizeAutonomy(spec);
   const promise = n.goal ? n.goal.promise ?? 'COMPLETE' : '';
   const cap = requiredStopBlockCap(spec);
+  const killFile = r.killFile ?? n.killSwitch?.file ?? 'AGENT_STOP';
   const checks = spec.verifiers.map((v) => `  run_check ${sq(v.name)} ${sq(v.command)} || ok=1`).join('\n');
   const extra = r.extraArgs.map(sq).join(' ');
   return `#!/usr/bin/env bash
@@ -60,7 +62,7 @@ export function renderRalphScript(spec: OverlaySpec): string {
 # Fresh \`claude -p\` context per iteration, plan-file driven, verified and committed per iteration.
 #
 #   harness/ralph.sh                      run (env overrides: MAX_ITERATIONS, MAX_TOTAL_USD, MODEL, ...)
-#   touch ${n.killSwitch?.file ?? 'AGENT_STOP'}                      stop after the current iteration (tool calls are denied meanwhile)
+#   touch ${killFile}                      stop after the current iteration (tool calls are denied meanwhile)
 #   echo "focus on X" > STEER.md          steer the running iteration
 #   tail -f ${r.logDir}/ralph.log         watch progress
 #
@@ -80,7 +82,7 @@ ITER_TIMEOUT_MIN="\${ITER_TIMEOUT_MIN:-${r.iterationTimeoutMin}}"
 MAX_CONSECUTIVE_FAILURES="\${MAX_CONSECUTIVE_FAILURES:-${r.maxConsecutiveFailures}}"
 MODEL="\${MODEL:-${r.model}}"
 PERMISSION_MODE="\${PERMISSION_MODE:-${r.permissionMode}}"
-KILL_FILE="\${KILL_FILE:-${n.killSwitch?.file ?? 'AGENT_STOP'}}"
+KILL_FILE="\${KILL_FILE:-${killFile}}"
 COMMIT="\${COMMIT:-${r.commit ? 1 : 0}}"
 VERIFY="\${VERIFY:-${r.verify && spec.verifiers.length ? 1 : 0}}"
 PROMISE=${sq(promise)}
@@ -132,7 +134,7 @@ console.log([r.subtype, r.total_cost_usd || 0, r.is_error, r.num_turns || 0, pro
 
 for ((i = 1; i <= MAX_ITERATIONS; i++)); do
   if [ -e "$KILL_FILE" ]; then log "kill file $KILL_FILE present; stopping"; exit 3; fi
-  if [ $(($(date +%s) - START)) -ge $((MAX_HOURS * 3600)) ]; then log "wall-clock budget of \${MAX_HOURS}h exhausted"; exit 4; fi
+  if awk -v e="$(($(date +%s) - START))" -v h="$MAX_HOURS" 'BEGIN { exit !(e >= h * 3600) }'; then log "wall-clock budget of \${MAX_HOURS}h exhausted"; exit 4; fi
   if awk -v t="$TOTAL_USD" -v m="$MAX_TOTAL_USD" 'BEGIN { exit !(t >= m) }'; then log "cost budget exhausted (\\$$TOTAL_USD >= \\$$MAX_TOTAL_USD)"; exit 4; fi
   if [ "$FAILS" -ge "$MAX_CONSECUTIVE_FAILURES" ]; then log "circuit open: $FAILS consecutive failed iterations"; exit 5; fi
   if [ -f "$PLAN_FILE" ] && ! grep -qE '^[[:space:]]*[-*] \\[ \\]' "$PLAN_FILE"; then
@@ -143,6 +145,8 @@ for ((i = 1; i <= MAX_ITERATIONS; i++)); do
   STAMP=$(date +%Y%m%d-%H%M%S)
   LOG="$LOG_DIR/iter-$(printf '%03d' "$i")-$STAMP.jsonl"
   BUDGET=$(awk -v t="$TOTAL_USD" -v m="$MAX_TOTAL_USD" -v p="$MAX_BUDGET_PER_ITER" 'BEGIN { r = m - t; if (r < p) p = r; printf "%.2f", p }')
+  # Less than a cent left rounds to 0.00, which is no usable budget for an iteration.
+  if [ "$BUDGET" = 0.00 ]; then log "cost budget exhausted (\\$$TOTAL_USD of \\$$MAX_TOTAL_USD spent)"; exit 4; fi
   ARGS=(-p --output-format stream-json --verbose --permission-mode "$PERMISSION_MODE" --max-budget-usd "$BUDGET")
   if [ -n "$MODEL" ]; then ARGS+=(--model "$MODEL"); fi
   log "iteration $i start (budget \\$$BUDGET, log $LOG)"

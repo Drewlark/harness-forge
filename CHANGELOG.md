@@ -9,6 +9,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `runCliOuterLoop` episodes are reported as episode sessions again: they no longer carry the `['outer-loop', 'episode-N']` agent path that made the run report count them as subagents (0 turns, no final answer) and left `exportTrajectory` without a root session.
 - The Codex parser emits each turn's assistant text after the turn's `model.response` (one message per turn), so trajectory and ATIF exports produce one agent step per turn with that turn's text instead of shifted, duplicated steps.
 - `spawnLines` no longer waits for background grandchildren holding the CLI's stdout: once the CLI exits it waits `exitGraceMs` (default 2 s), terminates the leftover process group and settles with the real exit code, instead of reporting a finished run as timed out (Codex: `budget_exceeded`) or hanging without a timeout.
+- Overlay file-check verifiers generated from a HarnessSpec use `grep -Eq -e <pattern> -- <path>`, so patterns starting with `-` (such as `- \[x\]`) are no longer read as grep options that made the stop gate fail forever.
+- `overlaySpecFromHarnessSpec` now carries `outerLoop.killFile`, `permissions.mode` and `limits.maxWallClockMinutes` into the generated `ralph.sh` / `codex-loop.sh` (kill file, `--permission-mode`, total wall clock and a per-iteration timeout no longer than it), and honours the stop gate's `with.verifiers` subset (new `autonomy.stopGateVerifiers`).
+- Generated loop scripts accept a fractional `MAX_HOURS`; `ralph.sh` stops with the budget exit code instead of calling `claude --max-budget-usd 0.00` when less than a cent is left; `codex-loop.sh` puts `--` before the prompt so a prompt starting with `-` is not parsed as a flag.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
