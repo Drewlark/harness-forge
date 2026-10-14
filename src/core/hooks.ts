@@ -159,11 +159,6 @@ export class HookBus {
       }
       if (outcome.addContext) result.contexts.push(outcome.addContext);
 
-      if (outcome.stopSession) {
-        result.stopSession ??= outcome.stopSession;
-        shortCircuited = true;
-        continue;
-      }
       if (outcome.decision && outcome.decision !== 'continue') {
         // Decisions fold by severity: deny/block > defer > ask > allow. A later hook can raise, never lower.
         if (rank(outcome.decision) > rank(result.decision)) {
@@ -173,6 +168,11 @@ export class HookBus {
         // deny/block/defer end the chain for transforms; an explicit allow on tool.call does too
         // (policy hooks still run and may raise it to ask/defer/deny).
         if (outcome.decision !== 'ask' && (outcome.decision !== 'allow' || name === 'tool.call')) shortCircuited = true;
+      }
+      // Fold the decision before stopping, so e.g. deny + stopSession still denies the call.
+      if (outcome.stopSession) {
+        result.stopSession ??= outcome.stopSession;
+        shortCircuited = true;
       }
     }
     return result;

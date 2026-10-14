@@ -9,6 +9,16 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `callTimeout` reports `model call timed out after …` instead of the SDK's generic "Request was aborted.", so the error is readable and `retry` treats it as transient.
 - The OpenAI-compatible provider reads Ollama's and OpenRouter's `reasoning` field as well as `reasoning_content`, and reports a response cut off mid tool call (`finish_reason: length`) as `max_tokens` so the truncated call is not executed.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- A `tool.call` hook returning `deny` together with `stopSession` now denies the call; before, the tool still ran.
+- Tool calls in a response are no longer executed after a `model.response` hook requested a stop; they are answered with "not executed" error results.
+- Steers survive summarize, handoff and sliding-window resets even when they were flushed with tool results or after a reminder. The session records user-authored text as it enters the transcript instead of inferring it from message kinds.
+- `run(Message[])` tags the first plain-text user message as the prompt, so the task is no longer lost across epochs ("(task unavailable)").
+- Text from a `max_tokens` continuation chain is joined, so `finalText` and structured output see the whole answer, not only the last chunk.
+- Output-schema retries have their own counter: the first stop hook sees `stopAttempts: 1`, and a run whose output never matches the schema ends with status `error` instead of `completed` without output.
+- An empty `context_overflow` response starts a new epoch instead of counting as an empty response, and tool calls in an overflowed response are answered as not executed before the transition, so no dangling `tool_call` is left in the transcript.
+- `slidingWindow` keeps recent turns of a pure tool loop; the cut may now land on an assistant message.
+- An abort during a summarizer call ends the run `aborted` instead of falling back to a sliding-window transition and continuing.
+- The context token estimate after an empty response no longer skips the next appended message.
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.
