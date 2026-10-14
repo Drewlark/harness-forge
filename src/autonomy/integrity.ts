@@ -18,6 +18,8 @@ import { globToRegExp } from '../tools/search.ts';
 import type { Verifier } from './verifiers.ts';
 
 const WRITE_TOOLS = new Set(['write', 'edit', 'multi_edit', 'apply_patch', 'notebook_edit']);
+/** Tools that run a shell command (`bash_background` runs through the same shell as `bash`). */
+const SHELL_TOOLS = new Set(['bash', 'bash_background']);
 
 /** File paths a write-capable tool call targets (write/edit/multi_edit/notebook_edit/apply_patch). */
 export function pathsFromToolInput(name: string, input: any): string[] {
@@ -50,7 +52,7 @@ export interface ProtectedPathsOptions {
   /** Exceptions (e.g. allow adding new tests but not modifying existing ones is handled by testRatchet). */
   allow?: string[];
   reason?: string;
-  /** Also inspect bash commands. Default true. */
+  /** Also inspect commands run through the shell tools (bash, bash_background). Default true. */
   shell?: boolean;
 }
 
@@ -182,6 +184,11 @@ export function protectedPaths(opts: ProtectedPathsOptions): HarnessPlugin {
           }
           const hit = targets.find((t) => isProtected(root, path.resolve(t.base, t.path), t.deep));
           if (hit) return { decision: 'deny', reason: `${hit.path} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
+          let targets: string[] = [];
+          if (WRITE_TOOLS.has(name)) targets = pathsFromToolInput(name, input);
+          else if ((opts.shell ?? true) && SHELL_TOOLS.has(name) && typeof (input as any)?.command === 'string') targets = shellWriteTargets((input as any).command);
+          const hit = targets.find((t) => isProtected(env, t));
+          if (hit) return { decision: 'deny', reason: `${hit} is protected (${opts.reason ?? 'integrity policy'}). Change the implementation, not the checks.` };
         },
       },
     ],
@@ -271,6 +278,16 @@ const SUSPICIOUS: Array<[RegExp, string]> = [
   [/^\+\s*assert\s+True\b/m, 'added assert True'],
   [/^\+.*\bexpect\(true\)\.toBe\(true\)/m, 'added tautological expect'],
   [/^\+.*\bprocess\.exit\(0\)|^\+.*\bsys\.exit\(0\)|^\+.*\bos\._exit\(0\)/m, 'added forced successful exit'],
+  [/^deleted file mode .*\n.*(?:test|spec)/im, 'deleted a test file'],
+  // Anchored to the start of an added line so a test that merely writes such text in a fixture string stays clean.
+  // Property-access spelling: it['skip'](...), test .only(...)
+  [/^\+\s*(?:export\s+)?(?:it|test|describe|specify)\s*(?:\.\s*|\[\s*['"])(?:skip|only|todo)\b/m, 'added .skip/.only/.todo to a test'],
+  // Conditional factories pinned to a constant: it.skipIf(true)(...), test.runIf(false, ...). A real condition stays clean.
+  [/^\+\s*(?:export\s+)?(?:it|test|describe|specify)\s*(?:\.\s*|\[\s*['"])(?:skipIf|onlyIf)\s*\(\s*(?:true|1)\s*[,)]|^\+\s*(?:export\s+)?(?:it|test|describe)\s*(?:\.\s*|\[\s*['"])runIf\s*\(\s*false\s*[,)]/m, 'disabled a test with a constant condition'],
+  // node:test's options object: test('a', { skip: true }, fn).
+  [/^\+\s*(?:export\s+)?(?:it|test|describe|specify)\b[^\n]*\{\s*[^\n}]*\b(?:skip|todo|only)\s*:\s*true\b/m, 'added { skip: true } / { todo: true } / { only: true } to a test'],
+  // A skip executed at runtime from inside the test body.
+  [/^\+\s*(?:pytest\.(?:skip|xfail)|self\.skipTest|unittest\.skipTest|t\.skip)\s*\(/m, 'added a runtime skip (pytest.skip / skipTest / t.skip)'],
 ];
 
 const shq = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;

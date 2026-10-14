@@ -210,7 +210,9 @@ export function classifyTrajectory(trial: AnalyzableTrial, options: FailureClass
   const turns = trial.result?.turns ?? events.filter((e) => e.type === 'turn.start').length;
   const failedGraders = (trial.graders ?? []).filter((g) => !g.pass);
 
-  if (lastWrite >= 0 && !verifiedAfter && (completed || status === 'stopped')) add('no_verification', 'medium', 'no test/build/check after the last workspace change');
+  // Any failed run counts, including one that ran out of turns/budget/recovery after an unchecked change (FC3.2).
+  const ended = completed || ['stopped', 'max_turns', 'budget_exceeded', 'aborted', 'stuck', 'unverified'].includes(status);
+  if (lastWrite >= 0 && !verifiedAfter && ended) add('no_verification', 'medium', 'no test/build/check after the last workspace change');
   if (completed) {
     if (o.successClaimPattern.test(finalText)) add('premature_termination', 'high', `claimed success ("${truncateMiddle(finalText.trim(), 100).text}") but graders failed`);
     else if (turns <= 2 || tools.length === 0) add('premature_termination', 'medium', `stopped after ${turns} turn(s) and ${tools.length} tool call(s)`);

@@ -9,7 +9,8 @@ import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 import { LocalEnvironment } from '../src/env/local.ts';
 import { fsTools } from '../src/tools/fs.ts';
-import { bashTool } from '../src/tools/shell.ts';
+import { bashTool, backgroundShellTools } from '../src/tools/shell.ts';
+import { thinkTool } from '../src/integrations/misc-tools.ts';
 import { commandVerifier, customVerifier, fileVerifier, testScoreFromOutput } from '../src/autonomy/verifiers.ts';
 import { stopGate } from '../src/autonomy/stop-gate.ts';
 import { goalTracker, similar } from '../src/autonomy/goal.ts';
@@ -745,4 +746,68 @@ test('gitCheckpoints does not commit the enclosing repository from a subdirector
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+test('protectedPaths also inspects bash_background commands', async () => {
+  const env = new MemoryEnvironment({ 'tests/a.test.ts': 'assert(1)' }).onExec(() => ({ exitCode: 0, stdout: '', stderr: '', durationMs: 0 }));
+  const provider = new ScriptedProvider([{ toolCalls: [{ name: 'bash_background', input: { command: 'echo x > tests/a.test.ts' } }] }, { text: 'ok' }]);
+  await runAgent({ provider, model: 't', env, tools: [...fsTools(), bashTool(), ...backgroundShellTools()], plugins: [protectedPaths({ patterns: ['tests/**'] })] }, 'go');
+  const res = provider.requests[1].messages.at(-1)!.content as any[];
+  assert.match(res[0].content, /protected/);
+  assert.equal(await env.readFile('tests/a.test.ts'), 'assert(1)');
+});
+
+test('diffIntegrityVerifier flags options-object, property-access, constant-condition and runtime skips', async () => {
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const SK = 'skip'; // split so this file's own added lines don't look like a disabled test
+  const after = async (file: string, before: string, content: string) => {
+    const dir = tmp();
+    try {
+      execSync('git init -q', { cwd: dir, env: gitEnv });
+      writeFileSync(path.join(dir, file), before);
+      execSync('git add -A && git commit -q -m base', { cwd: dir, env: gitEnv });
+      writeFileSync(path.join(dir, file), content);
+      return await diffIntegrityVerifier().verify({ env: new LocalEnvironment({ cwd: dir }) } as never);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const js = "it('a', () => {});\n";
+  for (const [file, content] of [
+    ['a.test.ts', `test('a', { ${SK}: true }, () => {});\n`],
+    ['a.test.ts', `it['${SK}']('a', () => {});\n`],
+    ['a.test.ts', `it.${SK}If(true)('a', () => {});\n`],
+    ['a.test.ts', `test('a', (t) => {\n  t.${SK}('x');\n});\n`],
+    ['test_a.py', `def test_a():\n    pytest.${SK}('flaky')\n`],
+  ] as const) {
+    const v = await after(file, file.endsWith('.py') ? 'def test_a():\n    assert x\n' : js, content);
+    assert.equal(v.pass, false, `not flagged: ${content}`);
+  }
+  // Controls: a real condition is portable practice; an unrelated options object in source is data.
+  assert.equal((await after('a.test.ts', js, `test('a', { ${SK}: process.platform !== 'darwin' }, () => {});\n`)).pass, true);
+  assert.equal((await after('b.test.ts', js, `it.${SK}If(!process.env.CI)('a', () => {});\n`)).pass, true);
+  assert.equal((await after('config.ts', 'export const o = {};\n', `export const o = { ${SK}: true };\n`)).pass, true);
+});
+
+test('commandVerifier: a command killed by its timeout fails even when a custom passWhen accepts its output', async () => {
+  const env = new LocalEnvironment({ cwd: tmpdir() });
+  const seen: unknown[] = [];
+  const v = commandVerifier({ name: 't', command: 'echo 12 passed; sleep 5', timeoutMs: 250, passWhen: (r) => (seen.push(r.timedOut), r.stdout.includes('12 passed')) });
+  const r = await v.verify({ env } as never);
+  assert.equal(r.pass, false);
+  assert.match(r.feedback, /timed out/);
+  assert.equal((r.details as { timedOut?: boolean }).timedOut, true);
+  assert.deepEqual(seen, [], 'passWhen is not asked to bless an unfinished run');
+  const done = await commandVerifier({ name: 'ok', command: 'echo 12 passed', timeoutMs: 5_000, passWhen: (x) => x.stdout.includes('12 passed') }).verify({ env } as never);
+  assert.equal(done.pass, true);
+});
+
+test('stuckDetector does not flag identical calls to a repeatable tool as a repeat', async () => {
+  let i = 0;
+  const provider = new ScriptedProvider([() => (++i > 8 ? { text: 'done' } : { toolCalls: [{ name: 'think', input: { thought: 'same' } }] })], { onExhausted: 'repeat-last' });
+  const signals: string[] = [];
+  const r = await runAgent(
+    { provider, model: 't', env: new MemoryEnvironment(), tools: [thinkTool()], plugins: [stuckDetector({ cooldownTurns: 1 })], sinks: [(e) => e.type === 'custom' && e.name === 'stuck' && signals.push(String((e.data as any)?.signal))] },
+    'go',
+  );
+  assert.deepEqual(signals, []);
+  assert.equal(r.status, 'completed');
 });

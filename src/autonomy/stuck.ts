@@ -2,7 +2,7 @@
  * Stuck detection + recovery ladder.
  *
  * Long autonomous runs rarely crash; they spin. Signals:
- *  - repeat:       identical tool call (name + input) N times in a sliding window
+ *  - repeat:       identical tool call (name + input) N times in a sliding window (tools annotated `repeatable` are exempt)
  *  - error-loop:   the same error text returned repeatedly
  *  - error-streak: many consecutive failing tool calls
  *  - oscillation:  a file returns to a previous content state (A→B→A edits)
@@ -157,6 +157,11 @@ export function stuckDetector(opts: StuckDetectorOptions = {}): HarnessPlugin {
           const key = hash({ n: call.name, i: call.input });
           st.recentCalls.push(key);
           if (st.recentCalls.length > repeatWindow) st.recentCalls.shift();
+          // ToolAnnotations.repeatable (polling: sleep/think/wait) is exempt from repeat detection; errors still count below.
+          if (call.tool?.annotations?.repeatable !== true) {
+            recentCalls.push(key);
+            if (recentCalls.length > repeatWindow) recentCalls.shift();
+          }
 
           const changed = (result.meta?.filesChanged as string[] | undefined) ?? [];
           if (changed.length && !result.isError) {

@@ -328,4 +328,13 @@ test('Holm adjustment and the power line in comparison reports', async () => {
   assert.equal(b.significant, false);
   assert.match(report.markdown, /\(Holm [\d.<]+\)/);
   assert.match(report.markdown, /Power: with 12 paired tasks, a difference smaller than about 20pp/);
+test('classifyTrajectory: no_verification also fires when a run ends max_turns/budget_exceeded/aborted/stuck after an unchecked write', () => {
+  const modes = (t: AnalyzableTrial) => classifyTrajectory(t).map((l) => l.mode);
+  const wrote = toolEnd('write', { path: 'src/a.ts', content: 'x' }, 1);
+  for (const status of ['max_turns', 'budget_exceeded', 'aborted', 'stuck'] as const) {
+    assert.ok(modes({ pass: false, result: result(status), events: [wrote] }).includes('no_verification'), status);
+  }
+  // Controls: a check after the write, or no write at all, is not labelled.
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [wrote, toolEnd('bash', { command: 'npm test' }, 2)] }).includes('no_verification'));
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [toolEnd('read', { path: 'a.ts' }, 1)] }).includes('no_verification'));
 });
