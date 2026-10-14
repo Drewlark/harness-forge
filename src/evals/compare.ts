@@ -14,7 +14,7 @@
  */
 import { fmtMs, fmtPct, fmtUsd, mdTable } from '../telemetry/util.ts';
 import { runEval, type EvalResults, type HarnessFactory, type RunEvalOptions } from './runner.ts';
-import { pairedComparison, taskRates, type Estimate, type PairedComparison } from './stats.ts';
+import { detectableEffect, holmAdjust, pairedComparison, taskRates, type Estimate, type PairedComparison } from './stats.ts';
 
 export interface VariantRow {
   name: string;
@@ -34,6 +34,13 @@ export interface VariantRow {
   unfinishedPassed: number;
   pareto: boolean;
   vsBaseline?: PairedComparison;
+  /** Holm-adjusted sign-test p when more than one variant is compared with the baseline. */
+  adjustedSignTestP?: number;
+  /**
+   * Bootstrap CI excludes 0 and the (Holm-adjusted, when several variants) sign-test p < 0.05.
+   * Differs from vsBaseline.significant only through the multiplicity adjustment.
+   */
+  significant?: boolean;
 }
 
 export interface ComparisonReport {
@@ -122,6 +129,13 @@ export function compareResults(results: Record<string, EvalResults>, opts: { bas
       ...(name !== baseline ? { vsBaseline: pairedComparison(baseRates, taskRates(r.trials, metric), { seed: opts.seed }) } : {}),
     };
   });
+  // Several candidates against one baseline: adjust for multiplicity so "one of five variants won" isn't a 1-in-4 fluke.
+  const compared = rows.filter((r) => r.vsBaseline);
+  if (compared.length > 1) holmAdjust(compared.map((r) => r.vsBaseline!.signTestP)).forEach((p, i) => (compared[i].adjustedSignTestP = p));
+  for (const r of compared) {
+    const c = r.vsBaseline!;
+    r.significant = c.n > 0 && (c.bootstrapCI.lower > 0 || c.bootstrapCI.upper < 0) && (r.adjustedSignTestP ?? c.signTestP) < 0.05;
+  }
   const report: ComparisonReport = { suite: results[baseline].suite, baseline, metric, variants: results, rows, markdown: '' };
   report.markdown = renderComparisonMarkdown(report, opts.title);
   return report;
@@ -150,15 +164,22 @@ export function renderComparisonMarkdown(report: ComparisonReport, title?: strin
         r.meanTurns.toFixed(1),
         fmtMs(r.p50DurationMs),
         r.pareto ? '★' : '',
-        r.vsBaseline ? `${signedPp(r.vsBaseline.meanDiff)} (${signedPp(r.vsBaseline.bootstrapCI.lower)} to ${signedPp(r.vsBaseline.bootstrapCI.upper)})${r.vsBaseline.significant ? ' *' : ''}` : '—',
-        r.vsBaseline ? pval(r.vsBaseline.signTestP) : '—',
+        r.vsBaseline ? `${signedPp(r.vsBaseline.meanDiff)} (${signedPp(r.vsBaseline.bootstrapCI.lower)} to ${signedPp(r.vsBaseline.bootstrapCI.upper)})${r.significant ? ' *' : ''}` : '—',
+        r.vsBaseline ? `${pval(r.vsBaseline.signTestP)}${r.adjustedSignTestP !== undefined ? ` (Holm ${pval(r.adjustedSignTestP)})` : ''}` : '—',
         r.vsBaseline ? `${r.vsBaseline.wins}/${r.vsBaseline.losses}/${r.vsBaseline.ties}` : '—',
       ]),
     ),
     '',
-    '`*` = significant: paired bootstrap 95% CI excludes 0 and sign-test p < 0.05. ★ = on the success–cost Pareto frontier. Infra errors are excluded from success rates.',
+    '`*` = significant: paired bootstrap 95% CI excludes 0 and sign-test p < 0.05 (Holm-adjusted when several variants are compared with the baseline). ★ = on the success–cost Pareto frontier. Infra errors are excluded from success rates.',
     '',
   );
+  const paired = report.rows.find((r) => r.vsBaseline)?.vsBaseline;
+  if (paired && paired.n > 1) {
+    out.push(
+      `Power: with ${paired.n} paired tasks, a difference smaller than about ${(detectableEffect(paired.n) * 100).toFixed(0)}pp is unlikely to reach significance (80% power, α = 0.05, planning σ_d = 0.25; observed σ_d = ${paired.sdDiff.toFixed(2)}). A non-significant gap below that size is not evidence that the variants are equal.`,
+      '',
+    );
+  }
   const infra = report.rows.filter((r) => r.infraErrorRate > 0);
   if (infra.length) out.push(`Infra error rates: ${infra.map((r) => `\`${r.name}\` ${pct(r.infraErrorRate)}`).join(', ')}`, '');
   const unfinished = report.rows.filter((r) => r.unfinished > 0);
