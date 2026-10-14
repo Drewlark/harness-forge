@@ -45,6 +45,11 @@ test('model profiles select edit format per family', () => {
   assert.equal(profileFor('claude-opus-5').id, 'claude-frontier');
   assert.equal(profileFor('claude-haiku-4-5').id, 'claude');
   assert.equal(profileFor('qwen3-coder').thinkTool, true);
+  // Ollama-style tags for open-weights families must not fall back to the Claude profile.
+  assert.equal(profileFor('gemma4:26b-nvfp4').id, 'open-weights');
+  assert.equal(profileFor('hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS').id, 'open-weights');
+  assert.equal(profileFor('phi4-mini').id, 'open-weights');
+  assert.equal(profileFor('gemini-3-pro').id, 'gemini');
 });
 
 test('recommendHarness maps task shapes to blueprints', () => {
