@@ -59,3 +59,16 @@ The suite is [`examples/js-maintenance-suite`](../examples/js-maintenance-suite)
   - Two ended exactly 900 s into a single model call, the old 15-minute default. The prompt had filled about 60% of the window, and the reply ran past the window's end. Output fitting now prevents that.
 - **Gemma** used about twice the output tokens and finished in about half the time. Its one failure was a premature claim of success on a concurrency task that its visible check did not cover.
 - **Significance.** With 8 tasks, a paired difference below about 25 percentage points can't be detected at 80% power, so the two models are not distinguishable on accuracy here.
+
+### Does the harness help here? A minimal-vs-full ablation
+
+The same Gemma model, suite and limits were run under the `minimal` blueprint: a bare loop with bash and file tools, the check command, and no goal tracking, stuck detection, protected paths, context strategy or extra prompt sections.
+
+| Harness | Hidden tests passed | Median time per task | Turns (mean) | Input tokens | Output tokens |
+|---|---|---|---|---|---|
+| `minimal` | 15/16 | 5m50s | 11.4 | 428k | 185k |
+| `autonomous-coding` | 15/16 | 6m04s | 14.1 | 929k | 202k |
+
+- **Same outcome.** Accuracy was identical, and the same trial failed (`async-batch`, a premature claim of success). On these tasks the extra components cost about 2.2× the input tokens and bought nothing measurable. With 8 tasks the comparison can only detect gaps of about 25pp, so "no effect" means only that any effect is smaller than that.
+- **Why this matters.** The tasks are short and fit in a 16k window, which is where scaffolding should matter least. Components are hypotheses about what a model can't do on its own, and they should be measured on the tasks you actually run. Harder, longer tasks are where verification gates and context strategies are expected to pay off.
+- **A confound.** The harness cards for the two specs show they also differ in reasoning effort: `autonomous-coding` sends `effort: high` and `minimal` sends none. Gemma's output-token totals are close (185k vs 202k), so it probably thought at similar length in both, but the difference was not isolated. A clean ablation would hold effort fixed and remove one component at a time (`runAblation`).
