@@ -14,6 +14,8 @@
  *     read allows re-opened, least specific first.
  *  5. writable roots (+ the session tmp dir) `--bind`.
  *  6. write-deny + protected paths re-bound read-only (`--ro-bind`).
+ *  7. read denies inside a writable root masked again (step 5 shadowed them), with
+ *     whatever steps 4-6 mounted inside them re-mounted on top, least specific first.
  *
  * Limitations (documented, as in srt on Linux): protected/deny paths are only
  * enforced if they already exist (a bind needs a source); `allowlist` networking
@@ -95,6 +97,29 @@ export function buildBwrapArgs(i: BwrapArgsInput): string[] {
   }
   for (const p of [...new Set([...r.writeDeny, ...r.protected])].sort(byLength)) {
     if (probe(p) && r.writeAllow.some((w) => p === w || p.startsWith(w + path.sep))) a.push('--ro-bind', p, p);
+  }
+
+  // 7. A read-deny mask inside a writable root was shadowed by that root's `--bind` (step 5),
+  // leaving e.g. denyRead ['.env'] readable to commands. Re-apply those masks, then re-mount
+  // what steps 4-6 had placed strictly inside them, least specific first, so the most
+  // specific rule still wins. Policies without such a deny produce the same argv as before.
+  const under = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+  const inWritable = (p: string) => r.writeAllow.some((w) => under(p, w));
+  const readOnly = [...new Set([...r.writeDeny, ...r.protected])];
+  const remask = r.readDeny.filter((d) => inWritable(d) && probe(d));
+  if (remask.length) {
+    const inside = (p: string) => remask.some((d) => p !== d && under(p, d));
+    type Op = { p: string; deny: boolean; args: string[] };
+    const reopen: Op[] = [
+      ...r.writeAllow.filter((w) => inside(w)).map((w) => ({ p: w, deny: false, args: ['--bind', w, w] })),
+      ...r.readAllow.filter((x) => inside(x)).map((x) => ({ p: x, deny: false, args: [inWritable(x) && !readOnly.some((ro) => under(x, ro)) ? '--bind' : '--ro-bind', x, x] })),
+      ...readOnly.filter((x) => inside(x) && inWritable(x)).map((x) => ({ p: x, deny: false, args: ['--ro-bind', x, x] })),
+    ].filter((o) => probe(o.p));
+    // A deny nested in a re-masked one is already hidden, unless something above re-opened it.
+    const masks: Op[] = remask
+      .filter((d) => !inside(d) || reopen.some((o) => o.p !== d && under(d, o.p)))
+      .map((d) => ({ p: d, deny: true, args: probe(d) === 'dir' ? ['--tmpfs', d, '--remount-ro', d] : ['--ro-bind', '/dev/null', d] }));
+    for (const op of [...masks, ...reopen].sort((x, y) => x.p.length - y.p.length || Number(x.deny) - Number(y.deny))) a.push(...op.args);
   }
 
   a.push('--chdir', i.cwd);
