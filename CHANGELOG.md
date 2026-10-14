@@ -14,6 +14,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Shell analysis: `sort`, `jq`, `diff`, `tac`, `cut`, `uniq`, `paste`, `rev`, `column`, `fold`, `comm`, `cmp`, `wc` and the checksum tools now report their file operands as read targets. Read deny rules used to miss these commands, which were auto-allowed as read-only.
 - Shell parser: a `]]` glued to an operator (`[[ -d x ]]&& rm -rf /`) now ends `[[ ]]` test mode, so the rest of the command is analyzed.
 - Shell cwd tracking skips `cd` options (`cd -P /`, `cd --`), and `pushd`/`popd` now make the working directory unknown.
+- `planFreeze`: a step is now reserved when the call is checked and released if the call fails or a later hook denies it, so `max_calls` holds for parallel calls in one round. With the default `allowReplan: 'before-untrusted'`, the plugin now tracks untrusted tool results itself, so replanning closes after untrusted input even without `ruleOfTwo`.
+- `quarantinedTool`: when extraction fails, the error shown to the privileged agent names only the schema paths that failed, with undeclared keys shown as `*`. It no longer quotes extractor values or keys, which can carry injected text.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 
 ### Added

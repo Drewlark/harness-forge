@@ -25,7 +25,7 @@ import type { HarnessPlugin, JsonSchema, Message, ModelProvider, SessionHandle, 
 import { normalizeToolResult, resultText, stableStringify, textOf } from '../core/util.ts';
 import { globToRegExp } from '../tools/search.ts';
 import { emitCustom, recordDecision } from './ledger.ts';
-import { getCapabilities } from './taint.ts';
+import { classifyCall, getCapabilities } from './taint.ts';
 
 export interface QuarantineOptions {
   /** Extractor provider (defaults to the session's provider). Use a separate, tool-less deployment where possible. */
@@ -87,6 +87,8 @@ export function quarantinedTool<I = any>(tool: Tool<I>, opts: QuarantineOptions)
         .join('\n\n');
       const messages: Message[] = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
       let lastIssues = '';
+      /** What the privileged agent may see: never values or keys the extractor produced (attacker-influenced). */
+      let lastSummary = '';
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         let out: string;
         try {
@@ -96,14 +98,14 @@ export function quarantinedTool<I = any>(tool: Tool<I>, opts: QuarantineOptions)
           );
           out = textOf(res.content);
         } catch (e) {
-          lastIssues = `extractor error: ${(e as Error).message}`;
+          lastIssues = lastSummary = `extractor error: ${(e as Error).message}`;
           break;
         }
         let value: unknown;
         try {
           value = extractJson(out);
         } catch {
-          lastIssues = 'extractor output was not JSON';
+          lastIssues = lastSummary = 'extractor output was not JSON';
           messages.push({ role: 'assistant', content: [{ type: 'text', text: out || '(empty)' }] }, { role: 'user', content: [{ type: 'text', text: 'That was not valid JSON. Return only the JSON value matching the schema.' }] });
           continue;
         }
@@ -113,16 +115,39 @@ export function quarantinedTool<I = any>(tool: Tool<I>, opts: QuarantineOptions)
           return { content: JSON.stringify(value, null, 2), untrusted: false, meta: { quarantined: true, source: tool.name, attempts: attempt, rawChars: text.length } };
         }
         lastIssues = formatIssues(issues);
+        lastSummary = `extraction did not match the schema at ${[...new Set(issues.map((i) => redactPath(opts.extractSchema, i.path)))].slice(0, 5).join(', ')}`;
         messages.push({ role: 'assistant', content: [{ type: 'text', text: out }] }, { role: 'user', content: [{ type: 'text', text: `The JSON did not match the schema:\n${lastIssues}\nReturn corrected JSON only.` }] });
       }
       emitCustom(ctx.session, 'guardrails.quarantine', { tool: tool.name, callId: ctx.callId, attempts: maxAttempts, rawChars: text.length, ok: false });
       return {
-        content: `Quarantined extraction from ${tool.name} failed after ${maxAttempts} attempt(s) (${lastIssues.split('\n')[0].slice(0, 200)}). The raw content is withheld. Try a narrower question or a different source.`,
+        content: `Quarantined extraction from ${tool.name} failed after ${maxAttempts} attempt(s) (${lastSummary.slice(0, 200)}). The raw content is withheld. Try a narrower question or a different source.`,
         isError: true,
         meta: { quarantined: true, source: tool.name },
       };
     },
   };
+}
+
+/**
+ * A validation path with every key the schema does not declare replaced by `*`: issue messages
+ * and undeclared keys come from the extractor's output, i.e. potentially from injected text.
+ */
+function redactPath(schema: JsonSchema, issuePath: string): string {
+  let cur: JsonSchema | undefined = schema;
+  let out = 'extraction';
+  for (const m of issuePath.slice('extraction'.length).matchAll(/\.([^.[]*)|\[(\d+)\]/g)) {
+    if (m[2] !== undefined) {
+      out += `[${m[2]}]`;
+      cur = cur?.items;
+    } else if (cur?.properties?.[m[1]]) {
+      out += `.${m[1]}`;
+      cur = cur.properties[m[1]];
+    } else {
+      out += '.*';
+      cur = typeof cur?.additionalProperties === 'object' ? cur.additionalProperties : undefined;
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +170,8 @@ export interface FrozenPlan {
 }
 
 export const PLAN_STATE_KEY = 'guardrails.plan';
+/** Set by planFreeze itself once an untrusted result was read, so 'before-untrusted' holds without ruleOfTwo. */
+const PLAN_UNTRUSTED_KEY = 'guardrails.plan.untrustedSeen';
 const CONSTRAINT_KEYS = new Set(['equals', 'oneOf', 'prefix', 'pattern', 'glob', 'any']);
 
 function isConstraintObject(c: unknown): c is Exclude<ArgConstraint, string | number | boolean | null> {
@@ -193,7 +220,14 @@ export function getPlan(session: SessionHandle): FrozenPlan | undefined {
 
 export function planFreeze(opts: PlanFreezeOptions = {}): HarnessPlugin {
   const toolName = opts.toolName ?? 'plan_actions';
-  const pendingStep = new Map<string, number>();
+  /** Steps reserved at tool.call (so parallel calls in one round can't overrun max_calls), keyed session:call. */
+  const pendingStep = new Map<string, { plan: FrozenPlan; idx: number }>();
+  const release = (key: string) => {
+    const r = pendingStep.get(key);
+    if (!r) return;
+    pendingStep.delete(key);
+    if (r.plan.used[r.idx] > 0) r.plan.used[r.idx]--;
+  };
   const constraintSchema: JsonSchema = { description: 'Literal value, or {equals|oneOf|prefix|pattern|glob|any}' };
   const planTool: Tool<{ steps: PlanStep[] }> = {
     name: toolName,
@@ -219,7 +253,8 @@ export function planFreeze(opts: PlanFreezeOptions = {}): HarnessPlugin {
     async execute({ steps }, ctx) {
       const existing = getPlan(ctx.session);
       const policy = opts.allowReplan ?? 'before-untrusted';
-      if (existing && (policy === 'never' || (policy === 'before-untrusted' && getCapabilities(ctx.session).untrustedInput))) {
+      const untrustedSeen = getCapabilities(ctx.session).untrustedInput || ctx.session.state.get(PLAN_UNTRUSTED_KEY) === true;
+      if (existing && (policy === 'never' || (policy === 'before-untrusted' && untrustedSeen))) {
         return { content: `A plan is already frozen${policy === 'before-untrusted' ? ' and untrusted content has been read since' : ''}; it cannot be changed now. Work within it:\n${describePlan(existing)}`, isError: true };
       }
       for (const st of steps) {
@@ -248,6 +283,7 @@ export function planFreeze(opts: PlanFreezeOptions = {}): HarnessPlugin {
         'tool.call',
         ({ payload, session }) => {
           const { name, input, tool, id } = payload.call;
+          release(`${session.id}:${id}`); // policy re-check of a rewritten input: re-reserve below
           if (name === toolName) return;
           if ((opts.exempt ?? []).some((e) => matchTool(e, name))) return;
           if ((opts.allowReadOnly ?? true) && tool?.annotations?.readOnly) return;
@@ -260,7 +296,8 @@ export function planFreeze(opts: PlanFreezeOptions = {}): HarnessPlugin {
           }
           const idx = plan.steps.findIndex((st, i) => stepAccepts(st, name, input) && (st.max_calls === undefined || plan.used[i] < st.max_calls));
           if (idx >= 0) {
-            pendingStep.set(`${session.id}:${id}`, idx);
+            plan.used[idx]++;
+            pendingStep.set(`${session.id}:${id}`, { plan, idx });
             return;
           }
           const reason = `${name} with these arguments is not in the frozen plan, so it was denied (prompt-injection defense: actions are fixed before untrusted content is read). Permitted steps:\n${describePlan(plan)}\nUse a permitted step, or finish and report what additional action would be needed.`;
@@ -274,13 +311,21 @@ export function planFreeze(opts: PlanFreezeOptions = {}): HarnessPlugin {
         'tool.result',
         ({ payload, session }) => {
           const key = `${session.id}:${payload.call.id}`;
-          const idx = pendingStep.get(key);
-          if (idx === undefined) return;
-          pendingStep.delete(key);
-          const plan = getPlan(session);
-          if (plan && plan.used[idx] !== undefined) plan.used[idx]++;
+          // A failed call doesn't use up its step; a successful one keeps the reservation.
+          if (payload.result.isError) release(key);
+          else pendingStep.delete(key);
+          const env = session.config.env;
+          if (classifyCall(payload.call, {}, { cwd: env.cwd, home: process.env.HOME ?? '/root' }, payload.result).untrustedInput) session.state.set(PLAN_UNTRUSTED_KEY, true);
         },
         { name: 'plan-freeze:count', tier: 'observer', priority: 905 },
+      ),
+      hook(
+        'turn.end',
+        ({ session }) => {
+          // Reserved calls that never produced a result were denied by a later hook: give the step back.
+          for (const key of [...pendingStep.keys()]) if (key.startsWith(`${session.id}:`)) release(key);
+        },
+        { name: 'plan-freeze:release', tier: 'observer', priority: 905 },
       ),
     ],
   };
