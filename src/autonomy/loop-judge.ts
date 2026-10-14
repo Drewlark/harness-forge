@@ -44,8 +44,13 @@ export function loopJudge(opts: LoopJudgeOptions): HarnessPlugin {
   const minI = opts.minInterval ?? 5;
   const maxI = opts.maxInterval ?? 15;
   const threshold = opts.threshold ?? 0.9;
-  let nextCheck = after;
-  let confirmed = 0;
+  // Per session: turn numbers restart in each session (e.g. outer-loop episodes reusing this plugin).
+  const perSession = new WeakMap<SessionHandle, { nextCheck: number; confirmed: number }>();
+  const stateOf = (session: SessionHandle) => {
+    let s = perSession.get(session);
+    if (!s) perSession.set(session, (s = { nextCheck: after, confirmed: 0 }));
+    return s;
+  };
 
   async function judge(session: SessionHandle) {
     const trace = renderRecentActions(session.messages(), windowTurns);
@@ -67,21 +72,22 @@ export function loopJudge(opts: LoopJudgeOptions): HarnessPlugin {
         name: 'loop-judge',
         priority: 870,
         handler: async ({ payload, session }) => {
-          if (payload.turn < nextCheck) return;
+          const s = stateOf(session);
+          if (payload.turn < s.nextCheck) return;
           let v: { loop: boolean; confidence: number; pattern?: string; advice?: string };
           try {
             v = await judge(session);
           } catch {
-            nextCheck = payload.turn + maxI;
+            s.nextCheck = payload.turn + maxI;
             return;
           }
           // Adaptive interval: suspicious → check sooner.
-          nextCheck = payload.turn + Math.round(maxI - (maxI - minI) * Math.min(1, Math.max(0, v.confidence ?? 0)));
+          s.nextCheck = payload.turn + Math.round(maxI - (maxI - minI) * Math.min(1, Math.max(0, v.confidence ?? 0)));
           session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'loop-judge', data: v });
           if (!v.loop || (v.confidence ?? 0) < threshold) return;
-          confirmed++;
-          if (confirmed >= (opts.resetAfter ?? 2)) {
-            confirmed = 0;
+          s.confirmed++;
+          if (s.confirmed >= (opts.resetAfter ?? 2)) {
+            s.confirmed = 0;
             session.requestContextReset(`loop-judge: ${v.pattern ?? 'semantic loop'}`);
           }
           return { addContext: `An independent monitor believes you are stuck in a loop (${v.pattern ?? 'repetitive actions without progress'}). ${v.advice ?? 'Step back and try a materially different approach.'}` };
