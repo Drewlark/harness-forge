@@ -195,3 +195,16 @@ test('openai-compatible streams by default for local servers (Node fetch headers
   assert.equal(opts({ baseURL: 'https://openrouter.ai/api/v1' }).stream, false);
   assert.equal(opts({ baseURL: 'http://localhost:11434/v1', stream: false }).stream, false, 'explicit setting wins');
 });
+test('compose: a component\'s onSession callback runs with the live session', async () => {
+  const { registerComponent } = await import('../src/compose/registry.ts');
+  const seen: string[] = [];
+  const mk = (label: string) => {
+    const name = `test/on-session-${label}-${Math.random().toString(36).slice(2, 8)}`;
+    registerComponent({ name, category: 'autonomy', summary: 'test', whenToUse: 'tests', overhead: 'low', options: {}, build: () => ({ onSession: (s) => void seen.push(`${label}:${s.agentName}`) }) });
+    return name;
+  };
+  const spec = { name: 'on-session-probe', model: { provider: 'scripted', model: 'scripted' }, environment: { kind: 'memory' }, tools: { preset: 'none' }, components: [{ use: mk('a') }, { use: mk('b') }] } as never;
+  const h = await buildHarness(spec, { provider: new ScriptedProvider([{ text: 'done' }]), env: new MemoryEnvironment(), task: 'go' });
+  assert.equal((await h.run()).status, 'completed');
+  assert.deepEqual(seen, ['a:on-session-probe', 'b:on-session-probe']);
+});

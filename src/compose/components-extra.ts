@@ -160,6 +160,8 @@ registerComponent({
   build: async (o, ctx) => {
     const { loadClaudeSettingsHooks } = await import('../guardrails/index.ts');
     const { readFileSync } = await import('node:fs');
+    // A guardrail that silently installs nothing is worse than a build error.
+    if (o.settings === undefined || o.settings === null || o.settings === '') throw new Error('guardrails/claude-hooks: the `settings` option is required (a settings.json path or the settings object)');
     const settings = typeof o.settings === 'string' ? readFileSync(path.resolve(ctx.env.cwd, o.settings), 'utf8') : o.settings;
     return { hooks: loadClaudeSettingsHooks(settings, { onSkip: (m) => process.stderr.write(`[harness-forge] claude hook skipped: ${m}\n`) }) };
   },

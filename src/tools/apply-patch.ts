@@ -104,14 +104,18 @@ export function applyHunks(original: string, hunks: Hunk[], path: string): strin
   if (hadTrailingNewline) lines.pop();
   let cursor = 0;
   for (const h of hunks) {
+    let anchor = -1;
     if (h.header) {
       const at = lines.findIndex((l, idx) => idx >= cursor && l.includes(h.header));
-      if (at >= 0) cursor = at;
+      if (at >= 0) cursor = anchor = at;
     }
     const oldSeq = h.lines.filter((l) => l.op !== '+').map((l) => l.text);
     const newSeq = h.lines.filter((l) => l.op !== '-').map((l) => l.text);
     if (oldSeq.length === 0) {
-      lines.splice(lines.length, 0, ...newSeq);
+      // Pure insertion: the @@ anchor is the only locator, so insert right after it; with no
+      // (matching) anchor, append.
+      lines.splice(anchor >= 0 ? anchor + 1 : lines.length, 0, ...newSeq);
+      if (anchor >= 0) cursor = anchor + 1 + newSeq.length;
       continue;
     }
     let at = findSeq(lines, oldSeq, cursor);

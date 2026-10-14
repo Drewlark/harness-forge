@@ -383,8 +383,12 @@ export function countToolUses(input) {
 // Heuristics ported from src/autonomy (kept standalone on purpose)
 // ---------------------------------------------------------------------------
 
-/** Port of src/tools/search.ts globToRegExp. */
+/** Port of src/tools/search.ts globToRegExp (keep the two identical). */
 export function globToRegExp(glob) {
+  return new RegExp('^' + globSource(glob) + '$');
+}
+
+function globSource(glob) {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -394,13 +398,38 @@ export function globToRegExp(glob) {
         i += glob[i + 2] === '/' ? 2 : 1;
       } else re += '[^/]*';
     } else if (c === '?') re += '[^/]';
-    else if (c === '{') {
-      const end = glob.indexOf('}', i);
-      re += '(?:' + glob.slice(i + 1, end).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')';
+    else if (c === '{' && closingBrace(glob, i) >= 0) {
+      const end = closingBrace(glob, i);
+      re += '(?:' + splitAlternatives(glob.slice(i + 1, end)).map(globSource).join('|') + ')';
       i = end;
-    } else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    } else re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
   }
-  return new RegExp('^' + re + '$');
+  return re;
+}
+
+function closingBrace(glob, open) {
+  let depth = 0;
+  for (let i = open; i < glob.length; i++) {
+    if (glob[i] === '{') depth++;
+    else if (glob[i] === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+function splitAlternatives(body) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '{') depth++;
+    else if (body[i] === '}') depth--;
+    else if (body[i] === ',' && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
 }
 
 /** Port of src/autonomy/integrity.ts shellWriteTargets. Heuristic — not a security boundary; pair with a sandbox. */

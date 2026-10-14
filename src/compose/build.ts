@@ -213,6 +213,8 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
 
   const absorb = (out: ComponentOutput) => {
     plugins.push(...(out.plugins ?? []));
+    // `onSession` is part of the component contract: run it when each session is set up.
+    if (out.onSession) plugins.push({ name: 'component:on-session', setup: out.onSession });
     tools.push(...(out.tools ?? []));
     middleware.push(...(out.middleware ?? []));
     sinks.push(...(out.sinks ?? []));
