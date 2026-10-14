@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Fixed
-- Requests no longer overflow small context windows. The session lowers each request's max output tokens to the room left in the window (side calls such as summaries included) and starts a new epoch before a call when less than a quarter of the window, up to 8k tokens, is left for the reply. Ollama and llama.cpp keep generating past a full window instead of stopping, which turned long thinking turns on a 16k window into 15-minute stalls.
+- Requests no longer overflow small context windows. The session lowers each request's max output tokens to the room left in the window, less a 5% margin for estimation error (side calls such as summaries included) and starts a new epoch before a call when less than a quarter of the window, up to 8k tokens, is left for the reply. Ollama and llama.cpp keep generating past a full window instead of stopping, which turned long thinking turns on a 16k window into 15-minute stalls.
 - `callTimeout` reports `model call timed out after …` instead of the SDK's generic "Request was aborted.", so the error is readable and `retry` treats it as transient.
 - The OpenAI-compatible provider reads Ollama's and OpenRouter's `reasoning` field as well as `reasoning_content`, and reports a response cut off mid tool call (`finish_reason: length`) as `max_tokens` so the truncated call is not executed.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.

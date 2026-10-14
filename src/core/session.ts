@@ -945,9 +945,13 @@ export async function runAgent(config: AgentConfig, input: string | Message[]): 
   return new Session(config).run(input);
 }
 
-/** Tokens left for a reply after the prompt, less a 2% margin for estimation error. */
+/**
+ * Tokens left for a reply after the prompt, less a 5% margin: only the part of the prompt
+ * appended since the last response is estimated (chars/3.5), and code tokenizes denser
+ * than that, so a large fresh tool result can be undercounted by ~15%.
+ */
 function outputRoom(window: number, promptTokens: number): number {
-  return window - promptTokens - Math.ceil(window * 0.02);
+  return window - promptTokens - Math.ceil(window * 0.05);
 }
 
 /**

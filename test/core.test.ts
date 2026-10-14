@@ -182,7 +182,7 @@ test('max turns and structured output enforcement', async () => {
 
 test('fitOutput lowers max tokens to what fits in a small window and leaves large windows alone', () => {
   const req = { model: 'm', system: [], messages: [], tools: [] };
-  assert.equal(fitOutput(req, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 10_000).maxTokens, 16_384 - 10_000 - 328);
+  assert.equal(fitOutput(req, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 10_000).maxTokens, 16_384 - 10_000 - 820);
   assert.equal(fitOutput(req, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 16_300).maxTokens, 256);
   assert.equal(fitOutput(req, { contextWindow: 1_000_000, maxOutputTokens: 128_000 }, 900_000).maxTokens, undefined);
   assert.equal(fitOutput({ ...req, maxTokens: 500 }, { contextWindow: 16_384, maxOutputTokens: 16_000 }, 10_000).maxTokens, 500);
