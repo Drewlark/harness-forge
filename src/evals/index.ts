@@ -128,3 +128,4 @@ export {
   type RotationReport,
   type Verdict,
 } from './judge-reliability.ts';
+export { synthchronGrader, synthchronPrompt, synthchronSuite, synthchronWorkspace, type SynthchronScore, type SynthchronSuiteOptions } from './synthchron.ts';
