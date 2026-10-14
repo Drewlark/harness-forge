@@ -439,6 +439,9 @@ test('autonomy plugins reused across sessions start each session fresh', async (
     const provider = new ScriptedProvider([{ text: 'Should I continue?' }, { text: 'Finished.' }]);
     await runAgent({ provider, model: 't', env, plugins: [cont] }, prompt);
     assert.equal(provider.callCount, 2, `session ${prompt} was nudged`);
+  }
+});
+
 const gitEnvVars = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const sh = (cwd: string, cmd: string) => execSync(cmd, { cwd, stdio: 'pipe', env: gitEnvVars }).toString();
 

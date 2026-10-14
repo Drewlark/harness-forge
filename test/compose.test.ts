@@ -110,6 +110,8 @@ test('verify commands protect the files and globs they name', () => {
   }
   // An explicit protect list still wins.
   assert.deepEqual(patterns('autonomous-coding', { verify: ['node test.mjs'], protect: ['only/**'] }), ['only/**']);
+});
+
 test('model.contextWindow sets the served window for openai-compatible models', () => {
   const spec = getBlueprint('autonomous-coding').build({ provider: 'openai-compatible', model: 'gemma4:26b-nvfp4', baseURL: 'http://localhost:11434/v1', contextWindow: 16_384 });
   assert.equal(spec.model.contextWindow, 16_384);
