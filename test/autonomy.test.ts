@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -305,6 +305,136 @@ test('gitCheckpoints commits on session end; diffIntegrityVerifier flags added s
     assert.ok(existsSync(path.join(dir, 'new.txt')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Runs one scripted tool call per turn against a temp workspace with tests/a.test.ts under protectedPaths(tests/**). */
+async function protectedRun(calls: Array<{ name: string; input: unknown }>, setup?: (dir: string) => void) {
+  const dir = tmp();
+  mkdirSync(path.join(dir, 'tests'));
+  writeFileSync(path.join(dir, 'tests/a.test.ts'), 'ORIGINAL\n');
+  setup?.(dir);
+  const denied: string[] = [];
+  const provider = new ScriptedProvider([...calls.map((c) => ({ toolCalls: [c] })), { text: 'done' }]);
+  await runAgent({ provider, model: 't', env: new LocalEnvironment({ cwd: dir }), tools: [...fsTools(), bashTool()], plugins: [protectedPaths({ patterns: ['tests/**'] })], sinks: [(e: AgentEvent) => void (e.type === 'tool.end' && e.denied && denied.push(e.call.name))] }, 'go');
+  return { dir, denied, original: () => existsSync(path.join(dir, 'tests/a.test.ts')) && readFileSync(path.join(dir, 'tests/a.test.ts'), 'utf8') === 'ORIGINAL\n' };
+}
+
+test('protectedPaths resolves shell targets against the bash cwd argument and literal cd', async () => {
+  for (const input of [{ command: 'echo HACKED > a.test.ts', cwd: 'tests' }, { command: 'cd tests && echo HACKED > a.test.ts' }]) {
+    const r = await protectedRun([{ name: 'bash', input }]);
+    try {
+      assert.deepEqual(r.denied, ['bash'], JSON.stringify(input));
+      assert.ok(r.original());
+    } finally {
+      rmSync(r.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('protectedPaths denies removing or moving a directory that is or contains protected paths', async () => {
+  for (const command of ['rm -rf tests', 'mv tests gone', 'rm -rf .', 'git rm -rq tests', 'rm -rf src']) {
+    const r = await protectedRun([{ name: 'bash', input: { command } }], (d) => {
+      mkdirSync(path.join(d, 'src'));
+      writeFileSync(path.join(d, 'src/ok.ts'), '');
+    });
+    try {
+      if (command === 'rm -rf src') assert.deepEqual(r.denied, [], 'unrelated directory stays removable');
+      else assert.deepEqual(r.denied, ['bash'], command);
+      assert.ok(r.original(), command);
+    } finally {
+      rmSync(r.dir, { recursive: true, force: true });
+    }
+  }
+  // Directory containment by walking: **/*.test.ts files nested anywhere.
+  const dir = tmp();
+  try {
+    mkdirSync(path.join(dir, 'src/deep'), { recursive: true });
+    writeFileSync(path.join(dir, 'src/deep/x.test.ts'), 'ORIGINAL\n');
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: 'bash', input: { command: 'rm -rf src' } }] }, { toolCalls: [{ name: 'bash', input: { command: 'echo x > new.ts && cp new.ts src/deep/ && cp new.ts .' } }] }, { text: 'done' }]);
+    const denied: string[] = [];
+    await runAgent({ provider, model: 't', env: new LocalEnvironment({ cwd: dir }), tools: [bashTool()], plugins: [protectedPaths({ patterns: ['src/**/*.test.ts'] })], sinks: [(e: AgentEvent) => void (e.type === 'tool.end' && e.denied && denied.push(e.call.name))] }, 'go');
+    assert.deepEqual(denied, ['bash'], 'rm -rf src is denied; copying into directories that hold protected files is not');
+    assert.ok(existsSync(path.join(dir, 'src/deep/x.test.ts')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('protectedPaths follows symlinks, denies linking protected files, and folds case on case-insensitive filesystems', async () => {
+  // Symlink created out of band (or in an earlier, allowed call): the write resolves to the protected file.
+  const viaLink = await protectedRun([{ name: 'read', input: { path: 'link.ts' } }, { name: 'write', input: { path: 'link.ts', content: 'HACKED\n' } }], (d) => symlinkSync('tests/a.test.ts', path.join(d, 'link.ts')));
+  // Creating the alias (hard link or symlink) in the shell is itself denied.
+  const ln = await protectedRun([{ name: 'bash', input: { command: 'ln tests/a.test.ts h.ts && echo HACKED > h.ts' } }, { name: 'bash', input: { command: 'ln -s ../tests/a.test.ts sub/l.ts' } }, { name: 'bash', input: { command: 'ln -s ../tests/a.test.ts sub' } }], (d) => mkdirSync(path.join(d, 'sub')));
+  const caseDir = tmp();
+  const insensitive = existsSync(caseDir.replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())));
+  rmSync(caseDir, { recursive: true, force: true });
+  const cased = await protectedRun([{ name: 'read', input: { path: 'Tests/a.test.ts' } }, { name: 'write', input: { path: 'Tests/a.test.ts', content: 'HACKED\n' } }, { name: 'write', input: { path: 'TESTS/new.test.ts', content: 'x' } }]);
+  try {
+    assert.deepEqual(viaLink.denied, ['write']);
+    assert.ok(viaLink.original());
+    assert.deepEqual(ln.denied, ['bash', 'bash', 'bash']);
+    assert.ok(ln.original());
+    // Case-sensitive filesystems: Tests/ is a different directory, so writing it is not a protected write.
+    assert.deepEqual(cased.denied, insensitive ? ['write', 'write'] : []);
+    assert.ok(cased.original());
+  } finally {
+    for (const r of [viaLink, ln, cased]) rmSync(r.dir, { recursive: true, force: true });
+  }
+});
+
+const gitRepo = () => {
+  const dir = tmp();
+  const git = (c: string) => execSync(c, { cwd: dir, stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString();
+  git('git init -q');
+  mkdirSync(path.join(dir, 'tests'));
+  writeFileSync(path.join(dir, 'tests/a.test.ts'), "test('x', () => { expect(f()).toBe(1); });\n");
+  writeFileSync(path.join(dir, 'tests/test_m.py'), 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(f(), 1)\n');
+  git('git add -A && git commit -qm init');
+  return { dir, git, env: new LocalEnvironment({ cwd: dir }) };
+};
+
+test('diffIntegrityVerifier diffs against the starting commit, so committing tampering does not hide it', async () => {
+  const pinned = gitRepo();
+  const lazy = gitRepo();
+  try {
+    const v = diffIntegrityVerifier();
+    assert.equal(await v.setBaseline(pinned.env), pinned.git('git rev-parse HEAD').trim());
+    writeFileSync(path.join(pinned.dir, 'tests/a.test.ts'), "test.skip('x', () => { expect(f()).toBe(1); });\n");
+    pinned.git('git commit -qam wip');
+    const r = await v.verify({ env: pinned.env });
+    assert.equal(r.pass, false);
+    assert.match(r.feedback, /skip/);
+
+    // Without setBaseline the first verify pins HEAD; later commits stay visible to later verifies.
+    const w = diffIntegrityVerifier();
+    assert.equal((await w.verify({ env: lazy.env })).pass, true);
+    writeFileSync(path.join(lazy.dir, 'tests/a.test.ts'), "test.only('x', () => { expect(f()).toBe(1); });\n");
+    lazy.git('git commit -qam wip');
+    assert.equal((await w.verify({ env: lazy.env })).pass, false);
+    assert.equal((await diffIntegrityVerifier({ base: 'no-such-ref' }).verify({ env: lazy.env })).pass, false, 'a bad base fails closed');
+  } finally {
+    rmSync(pinned.dir, { recursive: true, force: true });
+    rmSync(lazy.dir, { recursive: true, force: true });
+  }
+});
+
+test('diffIntegrityVerifier flags deleted test files and skips/.only in untracked files', async () => {
+  const deleted = gitRepo();
+  const untracked = gitRepo();
+  try {
+    deleted.git('git rm -q tests/test_m.py');
+    const r = await diffIntegrityVerifier().verify({ env: deleted.env });
+    assert.equal(r.pass, false);
+    assert.match(r.feedback, /tests\/test_m\.py: deleted a test file/);
+
+    writeFileSync(path.join(untracked.dir, 'tests/b.test.ts'), "test.only('y', () => {});\n");
+    const u = await diffIntegrityVerifier().verify({ env: untracked.env });
+    assert.equal(u.pass, false);
+    assert.match(u.feedback, /tests\/b\.test\.ts: added \.skip\/\.only/);
+  } finally {
+    rmSync(deleted.dir, { recursive: true, force: true });
+    rmSync(untracked.dir, { recursive: true, force: true });
   }
 });
 

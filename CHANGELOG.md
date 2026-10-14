@@ -27,6 +27,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `harborTestGrader` deletes the tests and logs directories before writing hidden tests, so files the agent planted there (a `reward.txt`, a `conftest.py`) cannot decide the result.
 - Grader timeouts now abort the grader: `runGraders` passes a per-grader `signal` that fires on timeout (and on eval abort), so command graders are killed instead of running on after the trial and its cleanup.
 - `parseSimpleToml` parses arrays that span multiple lines.
+- `protectedPaths` could be bypassed in several ways. It now resolves shell targets against the bash `cwd` argument and literal `cd`s. It denies removing or moving a directory that is, or contains, a protected path (`rm -rf tests`, `mv tests x`, `rm -rf .`). It matches the real path after following symlinks, and matches without case on filesystems that ignore case (probed, not assumed). It also denies `ln`/`link` with a protected file as the source.
+- `diffIntegrityVerifier` now compares against a fixed base: `base`, else the HEAD recorded by the new `setBaseline(env)` (which `buildHarness` calls), else the HEAD seen on the first verify. Before, it compared against the current HEAD, so committing the tampering hid it. It also now reports deleted test files (the old pattern never matched), test files renamed out of the test paths, and `.skip`/`.only` in untracked files. If the repository exists but `git diff` fails, the check now fails instead of passing.
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.
