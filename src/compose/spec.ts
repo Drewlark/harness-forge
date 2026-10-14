@@ -99,14 +99,21 @@ export function validateSpec(spec: HarnessSpec): string[] {
   return problems;
 }
 
+/** A partial spec whose `permissions` may also be partial (merged field-by-field into the base). */
+export type SpecPatch = Omit<Partial<HarnessSpec>, 'permissions'> & { permissions?: Partial<NonNullable<HarnessSpec['permissions']>> };
+
 /** Deep-merge helper for spec customization (arrays of components are concatenated and de-duplicated by `use`). */
-export function mergeSpec(base: HarnessSpec, patch: Partial<HarnessSpec>): HarnessSpec {
+export function mergeSpec(base: HarnessSpec, patch: SpecPatch): HarnessSpec {
   const out: HarnessSpec = { ...base, ...patch } as HarnessSpec;
   out.model = { ...base.model, ...(patch.model ?? {}) };
   out.environment = { ...base.environment, ...(patch.environment ?? {}) };
   out.tools = { ...base.tools, ...(patch.tools ?? {}) };
   out.limits = { ...(base.limits ?? {}), ...(patch.limits ?? {}) };
   out.telemetry = { ...(base.telemetry ?? {}), ...(patch.telemetry ?? {}) };
+  if (patch.permissions) {
+    const rules = base.permissions?.rules || patch.permissions.rules ? { ...base.permissions?.rules, ...patch.permissions.rules } : undefined;
+    out.permissions = { ...base.permissions, ...patch.permissions, ...(rules ? { rules } : {}) } as HarnessSpec['permissions'];
+  }
   if (patch.components) {
     const byUse = new Map(base.components.map((c) => [c.use, c]));
     for (const c of patch.components) byUse.set(c.use, { ...byUse.get(c.use), ...c, with: { ...(byUse.get(c.use)?.with ?? {}), ...(c.with ?? {}) } });

@@ -12,6 +12,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Anthropic `nativeSystemMessages` now renders `meta.kind: 'reminder'` user messages as `role: 'system'`, as documented, and only where the API allows mid-conversation system messages (directly after a user message, last or followed by an assistant turn); system messages placed elsewhere fall back to `<system-reminder>` text.
 - Anthropic `countTokens` no longer sends beta-only body fields without their betas: it uses the beta endpoint when betas are needed and drops `fallbacks`.
 - OpenAI-compatible provider: a reasoning-only assistant turn is sent with `content: ''` instead of an invalid `content: null` without `tool_calls`.
+- Unknown models now get a `generic` model profile without reasoning effort instead of the Claude profile, so non-reasoning models such as `gpt-4.1` / `gpt-4o` no longer receive `reasoning_effort`.
+- Recommendation hints merge into the blueprint's permissions instead of replacing them: `highRisk` only sets the model approver and `humanAvailable` no longer takes read-only (plan-mode) blueprints out of plan mode. `mergeSpec` deep-merges `permissions`.
+- `designHarness` returns validation problems instead of throwing when the model's spec omits `tools`, and its starting and fallback specs now include the recommendation's patches.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

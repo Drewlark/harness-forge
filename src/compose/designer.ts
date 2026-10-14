@@ -12,10 +12,10 @@ import { extractJson } from '../core/schema.ts';
 import type { ModelProvider } from '../core/types.ts';
 import { textOf } from '../core/util.ts';
 import { ALL_SNIPPETS } from '../prompts/library.ts';
-import { BLUEPRINTS, getBlueprint, type BlueprintParams } from './blueprints.ts';
+import { BLUEPRINTS, type BlueprintParams } from './blueprints.ts';
 import { EXTRA_TOOLS } from './tool-registry.ts';
 import { listComponents } from './registry.ts';
-import { recommendHarness, type Recommendation, type TaskHints } from './recommend.ts';
+import { recommendHarness, specFromRecommendation, type Recommendation, type TaskHints } from './recommend.ts';
 import { validateSpec, type HarnessSpec } from './spec.ts';
 
 export interface DesignOptions {
@@ -86,13 +86,14 @@ export function checkDesignedSpec(spec: HarnessSpec): string[] {
   }
   const unattended = !spec.permissions || spec.permissions.mode !== 'interactive';
   if (unattended && !(spec.limits?.maxCostUsd || spec.limits?.maxWallClockMinutes)) problems.push('unattended harness must set limits.maxCostUsd or limits.maxWallClockMinutes');
-  if (unattended && !(spec.verifiers?.length) && !(spec.tools.preset === 'readonly')) problems.push('unattended harness that can modify things must define at least one verifier');
+  if (unattended && !(spec.verifiers?.length) && !(spec.tools?.preset === 'readonly')) problems.push('unattended harness that can modify things must define at least one verifier');
   return problems;
 }
 
 export async function designHarness(task: string, opts: DesignOptions): Promise<DesignResult> {
   const recommendation = recommendHarness(task, opts.hints ?? {}, opts.params ?? {});
-  let base = getBlueprint(recommendation.blueprint).build({ ...recommendation.params, ...opts.params });
+  // recommendHarness already folds opts.params into recommendation.params; this also applies its patches.
+  const base = specFromRecommendation(recommendation);
   const system = `You are an expert agent-harness architect. You design the harness an autonomous AI agent needs for a specific task, using ONLY the components, blueprints, prompt snippets and tools listed in the catalog. Output valid JSON only.\n\n${DESIGN_PRINCIPLES}\n\n${SPEC_SHAPE}`;
   const userText = [
     `<task>\n${task}\n</task>`,
@@ -131,10 +132,9 @@ export async function designHarness(task: string, opts: DesignOptions): Promise<
     rationale = parsed.rationale ?? '';
     problems = checkDesignedSpec(spec);
     if (!problems.length) return { spec, rationale, recommendation, attempts: attempt, problems: [] };
-    base = spec;
     messages.push({ role: 'user', content: [{ type: 'text', text: `The spec has problems:\n${problems.map((p) => `- ${p}`).join('\n')}\nFix them and respond with the full corrected JSON.` }] });
   }
   // Fall back to the heuristic spec rather than returning something invalid.
-  const fallback = getBlueprint(recommendation.blueprint).build({ ...recommendation.params, ...opts.params });
+  const fallback = base;
   return { spec: fallback, rationale: `LLM design failed validation (${problems.join('; ')}); using heuristic blueprint ${recommendation.blueprint}.`, recommendation, attempts: maxRepairs + 1, problems };
 }

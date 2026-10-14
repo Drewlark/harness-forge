@@ -98,6 +98,19 @@ export const PROFILES: ModelProfile[] = [
     notes: 'Use exactly one tool call at a time when unsure. Always read a file before editing it.',
   },
   {
+    // Fallback for unrecognized models: no reasoning effort, since non-reasoning models
+    // (e.g. gpt-4.1, gpt-4o) reject reasoning_effort.
+    id: 'generic',
+    match: [],
+    editFormat: 'str_replace',
+    readBeforeEdit: true,
+    todoTool: true,
+    thinkTool: false,
+    searchTools: true,
+    maxResultChars: 30_000,
+    promptStyle: 'standard',
+  },
+  {
     id: 'minimal',
     match: [],
     editFormat: 'str_replace',
@@ -118,5 +131,5 @@ export function profileFor(model: string, override?: string): ModelProfile {
     return p;
   }
   const m = model.toLowerCase();
-  return PROFILES.find((p) => p.match.some((prefix) => m.startsWith(prefix) || m.includes(prefix))) ?? PROFILES.find((p) => p.id === 'claude')!;
+  return PROFILES.find((p) => p.match.some((prefix) => m.startsWith(prefix) || m.includes(prefix))) ?? PROFILES.find((p) => p.id === 'generic')!;
 }
