@@ -6,6 +6,7 @@
  *   handoffReset        agent writes a handoff note at a warning threshold; fresh epoch seeded from it
  *   slidingWindow       emergency: keep the task + the most recent turns that fit
  *   escalatingContext   composite ladder: mask → summarize → reset (research/06 §3.10)
+ *   cacheAwareContext   wrapper: act early when the prompt cache has already expired
  *   anthropicNativeContext  provider-side compaction / tool-result clearing (no client transition)
  *
  * Evidence: observation masking matched LLM summarization at ~half the cost on
@@ -413,6 +414,64 @@ export function escalatingContext(opts: EscalatingOptions = {}): { strategy: Con
     },
   };
   return { strategy, plugins: handoff ? [handoff.plugin] : [] };
+}
+
+// ---------------------------------------------------------------------------
+// Prompt-cache-aware timing
+// ---------------------------------------------------------------------------
+
+export interface CacheAwareOptions {
+  /**
+   * Prompt-cache lifetime. Anthropic's default cache entry lives 5 minutes from its last
+   * use (1 hour with the extended TTL); OpenAI's automatic cache is evicted after minutes of
+   * inactivity. Default 5 minutes.
+   */
+  ttlMs?: number;
+  /** Act early once the context reaches this share of the inner strategy's mask threshold. Default 0.5. */
+  earlyFraction?: number;
+  profile?: Partial<ContextProfile>;
+  /** Clock, for tests. */
+  now?: () => number;
+}
+
+/**
+ * Wrap a context strategy so that it spends its transitions when they are cheap.
+ *
+ * Every epoch transition rewrites the request prefix, so the next call pays to write a new
+ * cache entry (1.25x input price on Anthropic, 2x for the 1-hour TTL) instead of reading the
+ * old one (0.1x). While the cache is warm, compacting early throws that discount away. Once
+ * the cache has expired anyway (a long build or test run, a human approval, a slow local
+ * model), the prefix will be rewritten at full price on the next call whatever happens, so a
+ * reversible step (masking old tool results) costs nothing extra.
+ *
+ * When the gap since the previous request exceeds `ttlMs` and the context is past
+ * `earlyFraction` of the mask threshold, the inner strategy is asked to act as if the mask
+ * threshold had been reached. With a warm cache this wrapper changes nothing.
+ * Evidence on the economics: Anthropic prompt-caching pricing; the cache-TTL discussion in
+ * research/06. Treat the default fraction as a starting point to tune with an ablation.
+ */
+export function cacheAwareContext(inner: ContextStrategy, opts: CacheAwareOptions = {}): ContextStrategy & { stats: { early: number } } {
+  const ttl = opts.ttlMs ?? 5 * 60_000;
+  const now = opts.now ?? Date.now;
+  let last: number | undefined;
+  const stats = { early: 0 };
+  return {
+    name: `cache-aware(${inner.name})`,
+    stats,
+    async maybeTransition(state, session) {
+      const t = now();
+      const idle = last === undefined ? 0 : t - last;
+      last = t;
+      const coldByTime = idle > ttl;
+      if (state.force || !coldByTime) return inner.maybeTransition(state, session);
+      const mask = thresholds(contextProfile(session.model, state.contextWindow, opts.profile)).mask;
+      if (state.estimatedTokens < mask * (opts.earlyFraction ?? 0.5) || state.estimatedTokens >= mask) return inner.maybeTransition(state, session);
+      const r = await inner.maybeTransition({ ...state, estimatedTokens: mask }, session);
+      if (!r) return null;
+      stats.early++;
+      return { ...r, reason: `prompt cache already expired (idle ${Math.round(idle / 1000)} s > ${Math.round(ttl / 1000)} s TTL), so acting early: ${r.reason}` };
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

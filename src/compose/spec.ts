@@ -59,6 +59,11 @@ export interface HarnessSpec {
   context?: {
     strategy: 'none' | 'mask' | 'summarize' | 'handoff' | 'escalating' | 'sliding' | 'anthropic-native';
     with?: Record<string, unknown>;
+    /**
+     * Prompt-cache TTL in seconds (e.g. 300, or 3600 for Anthropic's extended cache). When set,
+     * the strategy takes reversible steps early whenever the cache has already expired.
+     */
+    cacheTtlSeconds?: number;
   };
   permissions?: {
     mode: 'autonomous' | 'interactive' | 'plan' | 'bypass';
@@ -88,6 +93,7 @@ export function validateSpec(spec: HarnessSpec): string[] {
   const problems: string[] = [];
   if (!spec.name) problems.push('name is required');
   if (!spec.model?.model) problems.push('model.model is required');
+  if (spec.context?.cacheTtlSeconds !== undefined && !(Number.isFinite(spec.context.cacheTtlSeconds) && spec.context.cacheTtlSeconds > 0)) problems.push('context.cacheTtlSeconds must be a positive number');
   if (!['anthropic', 'openai-compatible', 'scripted'].includes(spec.model?.provider)) problems.push(`unknown model.provider ${spec.model?.provider}`);
   if (!spec.environment?.kind) problems.push('environment.kind is required');
   if (!spec.tools?.preset) problems.push('tools.preset is required');
