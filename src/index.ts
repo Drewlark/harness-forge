@@ -67,6 +67,7 @@ export { BLUEPRINTS, getBlueprint, registerBlueprint, type Blueprint, type Bluep
 export { registerComponent, getComponent, listComponents, type ComponentDef } from './compose/registry.ts';
 export { recommendHarness, specFromRecommendation, type TaskHints } from './compose/recommend.ts';
 export { profileFor, PROFILES, type ModelProfile } from './compose/profiles.ts';
+export { harnessCard, renderHarnessCards, type HarnessCard } from './compose/harness-card.ts';
 export { designHarness, checkDesignedSpec, catalogForPrompt, type DesignOptions, type DesignResult } from './compose/designer.ts';
 export { optimizeHarness, applyPatch, type OptimizeOptions, type OptimizeResult } from './evals/optimizer.ts';
 export { EXTRA_TOOLS } from './compose/tool-registry.ts';

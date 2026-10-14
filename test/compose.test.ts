@@ -6,6 +6,7 @@ import { listComponents } from '../src/compose/registry.ts';
 import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';
 import { profileFor } from '../src/compose/profiles.ts';
 import { mergeSpec, validateSpec } from '../src/compose/spec.ts';
+import { harnessCard, renderHarnessCards } from '../src/compose/harness-card.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { MemoryEnvironment } from '../src/env/memory.ts';
 
@@ -134,4 +135,20 @@ test('model.callTimeoutMs sets the resilience per-call timeout', async () => {
   const result = await h.run('t');
   assert.equal(result.status, 'error');
   assert.match(result.reason ?? '', /model call timed out after 1000ms/);
+});
+
+test('harness cards record what each variant ran and mark the differences', () => {
+  const a = getBlueprint('minimal').build({ model: 'gemma4:26b-nvfp4', provider: 'openai-compatible', verify: ['bash check.sh'] });
+  const b = getBlueprint('autonomous-coding').build({ model: 'gemma4:26b-nvfp4', provider: 'openai-compatible', verify: ['bash check.sh'] });
+  const ca = harnessCard(a);
+  const cb = harnessCard(b);
+  assert.equal(ca.model, 'gemma4:26b-nvfp4');
+  assert.deepEqual(ca.verifiers, ['check1: bash check.sh']);
+  assert.match(ca.specHash, /^[0-9a-f]{12}$/);
+  assert.equal(harnessCard(structuredClone(a)).specHash, ca.specHash);
+  assert.notEqual(cb.specHash, ca.specHash);
+  const md = renderHarnessCards({ minimal: ca, auto: cb });
+  assert.match(md, /\| Model \| gemma4:26b-nvfp4 \| gemma4:26b-nvfp4 \|/);
+  assert.match(md, /\| \*\*Components\*\* \|/);
+  assert.match(md, /\| \*\*Spec hash\*\* \|/);
 });

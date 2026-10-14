@@ -39,6 +39,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `stopGate`, `goalTracker`, `stuckDetector`, `autoContinue`, `emptyTurnGuard` and `budgetGovernor` keep their counters per session, so reusing one plugin instance across sessions (for example the outer loop's `plugins`) no longer carries block counts, cooldowns or nudge limits into the next session.
 
 ### Added
+- Harness cards: `harnessCard(spec)` records model, effort, served window, profile, tools, components, context strategy, verifiers, prompt sections, limits, sandbox and a spec hash. `hforge eval` appends a card table to every report (and `cards` to `--json`), with rows that differ between variants in bold, so a score always says which harness produced it.
 - `checkSuite` and `hforge check-suite <dir>`: a no-op agent must fail every task and the reference solution (`solution/solve.sh`, now loaded with its helper files) must pass it. Example suites ship reference solutions, and a test keeps them valid.
 - `examples/js-maintenance-suite`: eight Node.js maintenance tasks with hidden tests and reference solutions, including one task that is impossible to do honestly.
 - Comparison and ablation reports adjust sign-test p-values with Holm–Bonferroni when several variants or removals share one baseline, so a single lucky variant isn't reported as significant. Comparison reports also state the smallest paired difference the suite can detect at 80% power.
