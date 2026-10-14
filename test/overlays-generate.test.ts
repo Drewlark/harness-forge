@@ -11,7 +11,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { claudeHookRegistrations, generateClaudeCodeOverlay, planClaudeCodeOverlay, removeClaudeCodeOverlay, renderSkill, renderSubagent } from '../src/overlays/claude-code/generate.ts';
 import { generateCodexOverlay, removeCodexOverlay, tomlUserDefinitions } from '../src/overlays/codex/generate.ts';
-import { formatPlan, upsertSection, type OverlaySpec } from '../src/overlays/spec.ts';
+import { buildHookConfig, formatPlan, upsertSection, type OverlaySpec } from '../src/overlays/spec.ts';
+import { overlaySpecFromHarnessSpec } from '../src/overlays/from-harness-spec.ts';
+import { renderRalphScript } from '../src/overlays/claude-code/ralph.ts';
+import { renderCodexLoop } from '../src/overlays/codex/loop.ts';
+import type { HarnessSpec } from '../src/compose/spec.ts';
 import { goalRun, overnightBuilder, researchReadOnly, safeAutonomousCoding } from '../src/overlays/presets.ts';
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), 'hforge-gen-'));
@@ -400,7 +404,7 @@ test('overlaySpecFromHarnessSpec maps registry components, verifiers, limits, pe
   } as any);
   assert.deepEqual(overlay.verifiers.map((v) => v.name), ['tests', 'files']);
   assert.equal(overlay.verifiers[0].timeoutSec, 120);
-  assert.equal(overlay.verifiers[1].command, "test -e 'dist/index.js' && grep -Eq 'import' 'README.md'");
+  assert.equal(overlay.verifiers[1].command, "test -e 'dist/index.js' && grep -Eq -e 'import' -- 'README.md'");
   assert.deepEqual(overlay.autonomy.goal, { objective: 'Implement the importer', maxContinuations: 12, allowImpossible: undefined, blockedRepeats: undefined, verifiers: ['tests'] });
   assert.equal(overlay.autonomy.stopGate, false);
   assert.deepEqual(overlay.autonomy.loopDetect, { repeatWarn: 4, repeatBlock: 6 });
@@ -446,6 +450,88 @@ for (const e of [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.start
     const argv = JSON.parse(read(dir, 'codex-calls.log').trim().split('\n')[0]);
     assert.deepEqual(argv.slice(0, 4), ['exec', '--json', '--sandbox', 'workspace-write']);
     assert.match(argv[argv.length - 1], /# Episode prompt/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const harnessSpec = (over: Partial<HarnessSpec> = {}): HarnessSpec =>
+  ({ name: 'x', model: { provider: 'anthropic', model: 'claude-sonnet-4-5' }, environment: { kind: 'local' }, tools: { preset: 'coding' }, components: [], ...over }) as HarnessSpec;
+
+test('overlaySpecFromHarnessSpec: file-check patterns starting with "-" compile to a working grep', { skip: process.platform === 'win32' }, () => {
+  const dir = tmp();
+  try {
+    writeFileSync(path.join(dir, 'PLAN.md'), '- [x] done\n');
+    const o = overlaySpecFromHarnessSpec(harnessSpec({ verifiers: [{ name: 'plan', files: { contains: [{ path: 'PLAN.md', pattern: '- \\[x\\]' }] } }, { name: 'open', files: { contains: [{ path: 'PLAN.md', pattern: '- \\[ \\]' }] } }] }));
+    const run = (cmd: string) => spawnSync('/bin/bash', ['-c', cmd], { cwd: dir, encoding: 'utf8' });
+    const ok = run(o.verifiers[0].command);
+    assert.equal(ok.status, 0, `${o.verifiers[0].command}: ${ok.stderr}`);
+    const miss = run(o.verifiers[1].command);
+    assert.equal(miss.status, 1, miss.stderr);
+    assert.equal(miss.stderr, '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('overlaySpecFromHarnessSpec: outer-loop kill file, permission mode, wall clock and stop-gate verifier subset reach the overlay', () => {
+  const o = overlaySpecFromHarnessSpec(
+    harnessSpec({
+      verifiers: [{ name: 'unit', command: 'npm test' }, { name: 'e2e-slow', command: 'npm run e2e' }],
+      components: [{ use: 'autonomy/stop-gate', with: { verifiers: ['unit'] } }],
+      permissions: { mode: 'plan' },
+      limits: { maxWallClockMinutes: 30, maxCostUsd: 5 },
+      outerLoop: { tasks: { markdown: 'PLAN.md' }, killFile: 'STOP_NOW' },
+    }),
+  );
+  const sh = renderRalphScript(o);
+  assert.match(sh, /KILL_FILE="\$\{KILL_FILE:-STOP_NOW\}"/);
+  assert.match(sh, /PERMISSION_MODE="\$\{PERMISSION_MODE:-plan\}"/);
+  assert.match(sh, /MAX_HOURS="\$\{MAX_HOURS:-0\.5\}"/);
+  assert.match(sh, /ITER_TIMEOUT_MIN="\$\{ITER_TIMEOUT_MIN:-30\}"/);
+  assert.match(renderCodexLoop(o), /KILL_FILE="\$\{KILL_FILE:-STOP_NOW\}"/);
+  const cfg = buildHookConfig(o, '.claude/harness-state') as any;
+  assert.deepEqual(cfg.stopGate.verifiers, ['unit']);
+  assert.deepEqual(cfg.verifiers.map((v: any) => v.name), ['unit', 'e2e-slow'], 'ralph and the goal hook still see every verifier');
+  // no subset given → the gate keeps running all verifiers
+  const all = buildHookConfig(overlaySpecFromHarnessSpec(harnessSpec({ verifiers: [{ name: 'unit', command: 'npm test' }], components: [{ use: 'autonomy/stop-gate' }] })), 's') as any;
+  assert.equal(all.stopGate.verifiers, undefined);
+});
+
+test('ralph.sh accepts fractional MAX_HOURS and stops instead of passing --max-budget-usd 0.00', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const o = overlaySpecFromHarnessSpec(harnessSpec({ verifiers: [{ name: 'ok', command: 'true' }], limits: { maxWallClockMinutes: 30, maxCostUsd: 0.004 }, outerLoop: { tasks: { markdown: 'PLAN.md' }, git: { commit: false } } }));
+    await generateClaudeCodeOverlay(o, dir);
+    writeFileSync(path.join(dir, 'PLAN.md'), '- [ ] item\n');
+    const fake = path.join(dir, 'fake-claude.sh');
+    writeFileSync(fake, '#!/bin/sh\ncat >/dev/null\necho "$@" >>calls.log\necho \'{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0}\'\n');
+    chmodSync(fake, 0o755);
+    const r = spawnSync('bash', ['harness/ralph.sh'], { cwd: dir, env: cleanEnv({ CLAUDE_BIN: fake }), encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.match(r.stdout, /cost budget exhausted/);
+    assert.doesNotMatch(r.stderr, /syntax error|invalid arithmetic/);
+    assert.ok(!existsSync(path.join(dir, 'calls.log')), 'claude was started with a 0.00 budget');
+    const h = spawnSync('bash', ['harness/ralph.sh'], { cwd: dir, env: cleanEnv({ CLAUDE_BIN: fake, MAX_HOURS: '0' }), encoding: 'utf8', timeout: 60_000 });
+    assert.equal(h.status, 4, h.stdout + h.stderr);
+    assert.match(h.stdout, /wall-clock budget of 0h exhausted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('codex-loop.sh ends options with -- so a prompt starting with "-" is not parsed as a flag', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    await generateCodexOverlay(baseSpec({ ralph: { maxIterations: 1, commit: false, verify: false }, subagents: [], skills: [] }), dir);
+    writeFileSync(path.join(dir, 'harness/PROMPT.md'), '--help me fix the parser');
+    writeFileSync(path.join(dir, 'IMPLEMENTATION_PLAN.md'), '- [ ] only item\n');
+    const fake = path.join(dir, 'fake-codex.mjs');
+    writeFileSync(fake, `#!/usr/bin/env node\nimport { appendFileSync } from 'node:fs';\nappendFileSync('codex-calls.log', JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+    chmodSync(fake, 0o755);
+    spawnSync('bash', ['harness/codex-loop.sh'], { cwd: dir, env: cleanEnv({ CODEX_BIN: fake }), encoding: 'utf8', timeout: 60_000 });
+    const argv = JSON.parse(read(dir, 'codex-calls.log').trim().split('\n')[0]);
+    assert.deepEqual(argv.slice(-2), ['--', '--help me fix the parser']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

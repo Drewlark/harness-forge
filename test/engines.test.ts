@@ -12,7 +12,9 @@ import type { AgentEvent, RunResult } from '../src/core/types.ts';
 import { buildClaudeArgs, claudeCodeRunner, ClaudeCodeEngine, mapClaudeResult, parseClaudeStreamJson } from '../src/engines/claude-code.ts';
 import { buildCodexArgs, codexRunner, parseCodexJsonl } from '../src/engines/codex.ts';
 import { runCliOuterLoop } from '../src/engines/outer-loop-cli.ts';
-import type { CliRunOptions } from '../src/engines/process.ts';
+import { spawnLines, type CliRunOptions } from '../src/engines/process.ts';
+import { renderRunReport } from '../src/telemetry/report.ts';
+import { exportATIF, exportTrajectory } from '../src/telemetry/trajectory.ts';
 import { BudgetPool } from '../src/autonomy/budget.ts';
 import { markdownTaskSource } from '../src/autonomy/outer-loop.ts';
 import { commandVerifier } from '../src/autonomy/verifiers.ts';
@@ -377,6 +379,66 @@ test('runCliOuterLoop with the real ClaudeCodeEngine plumbing against a fake cla
     assert.equal(result.status, 'complete');
     assert.equal(result.episodes[0].result.usage.costUsd, 0.1);
     assert.match(spawnSync('git', ['log', '--oneline', '-1'], { cwd: dir, encoding: 'utf8' }).stdout, /episode 1: objective \(verified\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Codex events export one model step per turn with that turn\'s text (message after model.response)', () => {
+  const lines = [
+    { type: 'thread.started', thread_id: 't1' },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: 'first answer' } },
+    { type: 'turn.completed', usage: { input_tokens: 100, cached_input_tokens: 0, output_tokens: 10 } },
+    { type: 'turn.started' },
+    { type: 'item.completed', item: { id: 'i2', type: 'agent_message', text: 'second answer' } },
+    { type: 'turn.completed', usage: { input_tokens: 200, cached_input_tokens: 0, output_tokens: 20 } },
+  ].map((l) => JSON.stringify(l));
+  const { events } = parseCodexJsonl(lines);
+  assert.deepEqual(
+    events.filter((e) => e.type === 'model.response' || e.type === 'message').map((e) => e.type),
+    ['model.response', 'message', 'model.response', 'message'],
+  );
+  const agent = exportATIF(events).steps.filter((s) => s.source === 'agent');
+  assert.deepEqual(agent.map((s) => [s.message, s.metrics?.prompt_tokens]), [['first answer', 100], ['second answer', 200]]);
+  assert.deepEqual(exportTrajectory(events).steps.filter((s) => s.type === 'model').map((s: any) => s.model), ['codex', 'codex']);
+});
+
+test('spawnLines settles with the real exit code when a background grandchild keeps stdout open', { skip: process.platform === 'win32' }, async () => {
+  const marker = `hforge-orphan-${process.pid}`;
+  const lines: string[] = [];
+  try {
+    const exit = await spawnLines('/bin/sh', ['-c', `sh -c 'sleep 30; : ${marker}' & echo '{"done":true}'; exit 0`], { cwd: os.tmpdir(), timeoutMs: 5000, exitGraceMs: 200, killGraceMs: 200, onLine: (l) => lines.push(l) });
+    assert.equal(exit.timedOut, false);
+    assert.equal(exit.exitCode, 0);
+    assert.ok(exit.durationMs < 4000, `took ${exit.durationMs}ms`);
+    assert.deepEqual(lines, ['{"done":true}']);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.notEqual(spawnSync('pgrep', ['-f', marker]).status, 0, 'leftover background process was not reaped');
+  } finally {
+    spawnSync('pkill', ['-f', marker]);
+  }
+});
+
+test('runCliOuterLoop run report: CLI episodes are episode sessions (turns, final answer), not subagents', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const lines = [
+      { type: 'thread.started', thread_id: 'T' },
+      { type: 'turn.started' },
+      { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'done' } },
+      { type: 'turn.completed', usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } },
+    ];
+    const bin = fakeCli(dir, 'codex', `for (const l of ${JSON.stringify(lines)}) console.log(JSON.stringify(l));`);
+    const events: AgentEvent[] = [];
+    const r = await runCliOuterLoop({ runner: codexRunner({ bin }), env: new LocalEnvironment({ cwd: dir }), prompt: () => 'go', sinks: [(e) => events.push(e)] });
+    assert.equal(r.status, 'complete');
+    const md = renderRunReport(events);
+    assert.match(md, /Outer loop · 1 episode session ·/);
+    assert.match(md, /\| Turns \| 1 \|/);
+    assert.doesNotMatch(md, /\| Subagents \|/);
+    assert.doesNotMatch(md, /No final answer/);
+    assert.equal(exportTrajectory(events).sessionId, 'T');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
