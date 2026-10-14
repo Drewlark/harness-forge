@@ -32,7 +32,7 @@ for (const window of [8_192, 16_384]) {
     };
     const provider = new ScriptedProvider(Array.from({ length: 200 }, () => respond), { capabilities: { contextWindow: window, maxOutputTokens: 16_000 } });
     const result = await runAgent({ provider, model: 'local-model', env, tools: fsTools(), context: ctx.strategy, plugins: ctx.plugins, maxTurns: 150 }, 'Read every file in src/ one at a time, then say done.');
-    assert.equal(result.status, 'completed', result.reason);
+    assert.equal(result.status, 'completed', result.reason ?? '');
     assert.ok(result.epochs > 1, 'the run needed at least one epoch transition');
     const over = sizes.filter((s) => s.prompt + s.max > window);
     assert.deepEqual(over, [], `requests exceeding the window: ${JSON.stringify(over.slice(0, 3))}`);
