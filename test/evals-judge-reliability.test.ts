@@ -144,8 +144,14 @@ test('rotationStability: a content judge is stable, a judge that echoes presenta
   assert.deepEqual(bad.distinctOrders, { 3: 3 });
   assert.deepEqual(bad.topPickBySlot, [1, 0, 0]);
 
-  const broken: RankFn = async (ids) => ids.slice(1);
-  await assert.rejects(rotationStability(broken, groups), /not a permutation/);
+  // A judge that drops an item or gives no answer is counted, not fatal.
+  let calls = 0;
+  const flaky: RankFn = async (ids) => (calls++ % 3 === 0 ? null : calls % 3 === 2 ? ids.slice(1) : content(ids));
+  const partial = await rotationStability(flaky, groups);
+  assert.equal(partial.unanswered, 6);
+  assert.equal(partial.undetermined, 3, 'one answered reading per group cannot show stability');
+  assert.ok(Number.isNaN(partial.stableRate));
+  assert.match(renderJudgeAuditMarkdown({ judge: 'flaky', rotation: partial }), /unanswered readings \(no usable ranking\): 6/);
 });
 
 test('agreementWithReference: chance baselines, top pick and full order against a human ordering', () => {

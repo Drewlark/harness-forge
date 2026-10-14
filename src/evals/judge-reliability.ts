@@ -37,8 +37,12 @@ export type Verdict = 'A' | 'B' | 'tie';
 /** Compare two items; 'A' means the first argument wins. Must not apply its own order-swapping. */
 export type CompareFn = (first: string, second: string) => Promise<Verdict>;
 
-/** Rank items best-first; returns a permutation of the given ids. */
-export type RankFn = (ids: readonly string[]) => Promise<string[]>;
+/**
+ * Rank items best-first; returns a permutation of the given ids, or null when the judge gave no
+ * usable answer (unparseable, wrong ids, or out of output). A judge that cannot answer in format
+ * is itself a reliability problem, so audits count these instead of failing.
+ */
+export type RankFn = (ids: readonly string[]) => Promise<string[] | null>;
 
 export interface Comparison {
   winner: string;
@@ -312,6 +316,10 @@ export interface RotationReport {
   groups: number;
   /** Histogram: number of distinct orderings returned across rotations → count of groups. 1 = fully stable. */
   distinctOrders: Record<number, number>;
+  /** Readings where the judge returned no usable ranking (null, or not a permutation of the shown ids). */
+  unanswered: number;
+  /** Groups with fewer than two answered readings; excluded from `distinctOrders` and `stableRate`. */
+  undetermined: number;
   /** Share of groups ranked identically in every rotation. */
   stableRate: number;
   /** For each presentation slot, the share of readings whose top pick sat in that slot. Uniform is unbiased. */
@@ -327,12 +335,12 @@ export interface RotationReport {
  */
 export async function rotationStability(rank: RankFn, groups: readonly (readonly string[])[], opts: { concurrency?: number } = {}): Promise<RotationReport> {
   const jobs = groups.flatMap((g, gi) => g.map((_, r) => ({ gi, shown: [...g.slice(r), ...g.slice(0, r)] })));
-  const results = await mapLimited(jobs, opts.concurrency ?? 4, async (j) => {
+  const raw = await mapLimited(jobs, opts.concurrency ?? 4, async (j) => {
     const order = await rank(j.shown);
     const want = [...j.shown].sort().join('\u0000');
-    if ([...order].sort().join('\u0000') !== want) throw new Error(`rotationStability: ranking ${JSON.stringify(order)} is not a permutation of ${JSON.stringify(j.shown)}`);
-    return { ...j, order };
+    return { ...j, order: order && [...order].sort().join('\u0000') === want ? order : null };
   });
+  const results = raw.filter((r): r is typeof r & { order: string[] } => r.order !== null);
   const readings: string[][][] = groups.map(() => []);
   const width = Math.max(0, ...groups.map((g) => g.length));
   const slotHits = new Array<number>(width).fill(0);
@@ -342,7 +350,10 @@ export async function rotationStability(rank: RankFn, groups: readonly (readonly
   }
   const distinctOrders: Record<number, number> = {};
   let stable = 0;
+  let determined = 0;
   for (const rs of readings) {
+    if (rs.length < 2) continue;
+    determined++;
     const d = new Set(rs.map((o) => o.join('\u0000'))).size;
     distinctOrders[d] = (distinctOrders[d] ?? 0) + 1;
     if (d === 1) stable++;
@@ -350,7 +361,9 @@ export async function rotationStability(rank: RankFn, groups: readonly (readonly
   return {
     groups: groups.length,
     distinctOrders,
-    stableRate: groups.length ? stable / groups.length : Number.NaN,
+    unanswered: raw.length - results.length,
+    undetermined: groups.length - determined,
+    stableRate: determined ? stable / determined : Number.NaN,
     topPickBySlot: slotHits.map((h) => (results.length ? h / results.length : Number.NaN)),
     readings,
   };
@@ -470,6 +483,7 @@ export function renderJudgeAuditMarkdown(a: JudgeAudit): string {
     lines.push(
       `**Rotation stability** (${r.groups} groups, every cyclic rotation)`,
       `- identical in every rotation: ${pct(r.stableRate)}; distinct orders per group: ${JSON.stringify(r.distinctOrders)}`,
+      ...(r.unanswered ? [`- unanswered readings (no usable ranking): ${r.unanswered}; groups with < 2 answers excluded: ${r.undetermined}`] : []),
       `- top pick by presentation slot: ${r.topPickBySlot.map(pct).join(' / ')} (uniform = ${pct(1 / Math.max(1, r.topPickBySlot.length))} each)`,
       '',
     );

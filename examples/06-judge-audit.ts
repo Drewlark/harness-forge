@@ -69,7 +69,7 @@ function scripted(): ModelProvider {
   );
 }
 
-const provider: ModelProvider = live ? new OpenAICompatibleProvider({ baseURL: process.env.JUDGE_BASE_URL, apiKey: process.env.JUDGE_API_KEY ?? 'none', name: 'judge' }) : scripted();
+const provider: ModelProvider = live ? new OpenAICompatibleProvider({ baseURL: process.env.JUDGE_BASE_URL, apiKey: process.env.JUDGE_API_KEY ?? 'none', name: 'judge', stream: true }) : scripted();
 const maxTokens = Number(process.env.JUDGE_MAX_TOKENS ?? 4000);
 
 // Both orders are run by the audit itself, so the judge must not swap internally.
@@ -92,7 +92,7 @@ const rank: RankFn = async (shown) => {
       /* retry */
     }
   }
-  throw new Error(`judge did not return a ranking of ${shown.join(',')}`);
+  return null; // counted as an unanswered reading
 };
 
 const pairs = ids.flatMap((a, i) => ids.slice(i + 1).map((b) => [a, b] as const));
