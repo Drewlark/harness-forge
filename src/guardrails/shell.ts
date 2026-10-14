@@ -18,8 +18,10 @@
  *  - `argv`/`text` drop leading safe `VAR=x` assignments and the transparent wrappers
  *    timeout, time, nice, nohup, stdbuf, env, command, builtin, noglob and bare
  *    xargs (the Claude Code list). Privilege and exec wrappers (sudo, doas, su -c,
- *    watch, exec, setsid, flock, xargs with flags, find -exec) are NOT stripped: the
- *    outer command stays and the inner command is added as a nested subcommand.
+ *    watch, exec, setsid, flock, coproc, xargs with flags, find -exec) are NOT stripped:
+ *    the outer command stays and the inner command is added as a nested subcommand. The
+ *    same goes for program-resolving runners (npx, bunx, uvx, pipx run, npm/pnpm/yarn
+ *    exec|dlx|x, docker/podman run … IMAGE CMD, unshare, nsenter, firejail).
  *  - Unsafe assignments (LD_PRELOAD, PATH, GIT_*, NODE_OPTIONS, …) stay in `text`
  *    so prefix rules can't be satisfied by a command whose behavior they change.
  *  - `unparseable` is set for unterminated quotes/substitutions, unbalanced parens,
@@ -368,6 +370,40 @@ function nestedCommands(cmd: SimpleCommand, raw: RawCommand, via: string[], acc:
       const j = skipOptions(1, ['-w', '--timeout', '-E', '--conflict-exit-code']);
       fromWords(words.slice(j + 1), 'flock');
     }
+  } else if (p === 'coproc') {
+    // bash's `coproc [NAME] { list; }` / `coproc command [args…]` runs its argument list, so
+    // `coproc rm -rf /` must reach the critical-path breaker like any other exec wrapper.
+    const j = skipOptions(1, ['-p']);
+    const brace = argv[j] === '{' ? j : argv[j + 1] === '{' ? j + 1 : -1;
+    if (brace >= 0) {
+      const end = argv[argv.length - 1] === '}' ? argv.length - 1 : argv.length;
+      fromWords(words.slice(brace + 1, end), 'coproc');
+    } else fromWords(words.slice(j), 'coproc');
+  } else if (p === 'npx' || p === 'bunx' || p === 'pnpx' || p === 'uvx' || (p === 'pipx' && argv[1] === 'run') || (/^(npm|pnpm|yarn)$/.test(p) && /^(dlx|exec|x)$/.test(argv[1] ?? ''))) {
+    // Package runners resolve the real program at call time: `npx cdk destroy` must be
+    // classified as `cdk destroy`, and `npx -c '<script>'` runs a shell string like `bash -c`.
+    let j = p === 'npx' || p === 'bunx' || p === 'pnpx' || p === 'uvx' ? 1 : 2;
+    let script: string | undefined;
+    while (j < argv.length && argv[j].startsWith('-')) {
+      if (argv[j] === '--') {
+        j++;
+        break;
+      }
+      if (argv[j] === '-c' || argv[j] === '--call') {
+        script = argv[j + 1];
+        break;
+      }
+      j += ['-p', '--package', '--from', '--with', '--python', '--index', '--index-url', '--spec'].includes(argv[j]) ? 2 : 1;
+    }
+    if (script !== undefined) fromSource(script, `${p} -c`);
+    else fromWords(words.slice(j), p);
+  } else if (/^(docker|podman|nerdctl)$/.test(p) && (argv[1] === 'run' || (argv[1] === 'container' && argv[2] === 'run'))) {
+    // `docker run [flags] IMAGE [CMD …]`: CMD runs against whatever the flags mounted
+    // (`-v /:/host alpine rm -rf /host/etc`), so it is a nested command like any other.
+    const j = skipOptions(argv[1] === 'run' ? 2 : 3, ['-v', '--volume', '-e', '--env', '--env-file', '--entrypoint', '-w', '--workdir', '--name', '--network', '--net', '--network-alias', '-p', '--publish', '-u', '--user', '--add-host', '--device', '-l', '--label', '--label-file', '-m', '--memory', '--memory-swap', '--cap-add', '--cap-drop', '--security-opt', '--sysctl', '--mount', '--cidfile', '-h', '--hostname', '--platform', '--restart', '--ulimit', '--pid', '--ipc', '--uts', '--dns', '--tmpfs', '--group-add', '--stop-signal', '--log-driver', '--log-opt', '--runtime', '--shm-size', '--cpus', '-c', '--cpu-shares', '--cpuset-cpus', '--gpus', '--pull', '--volumes-from', '--link', '--expose', '--health-cmd', '--userns', '--cgroupns']);
+    if (j + 1 < argv.length) fromWords(words.slice(j + 1), `${p} run`);
+  } else if (p === 'unshare' || p === 'nsenter' || p === 'firejail') {
+    fromWords(words.slice(skipOptions(1, ['-t', '--target', '-S', '--setuid', '-G', '--setgid', '-R', '--root', '-w', '--wd', '--map-user', '--map-group', '--propagation', '--setgroups'])), p);
   }
   return out;
 }

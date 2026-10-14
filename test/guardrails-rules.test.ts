@@ -226,3 +226,16 @@ test('rules: $HOME/$PWD shell targets are resolved; other unresolvable targets o
   assert.equal(ruleMatchesCall('Read(.env)', bash('cat $X'), ctx), true, 'hook filters run on a possible match');
   assert.equal(ruleMatchesCall('Read(.env)', bash('cat README.md'), ctx), false);
 });
+test('rules: allow rules for an open-world read-only tool are a whitelist', () => {
+  // Found by an agent in the harness-forge research-market experiment (exchange-1, C205).
+  const tool = (name: string, annotations: Tool['annotations']) => ({ name, description: name, inputSchema: s.object({}), annotations, async execute() { return 'ok'; } }) as unknown as Tool;
+  const web = tool('web_fetch', { readOnly: true, openWorld: true, exfiltration: true, effect: 'none' });
+  const reader = tool('read', { readOnly: true, effect: 'none' });
+  const ctx = { cwd: '/proj', home: '/home/u' };
+  const call = (t: Tool, input: Record<string, unknown>) => ({ name: t.name, input, tool: t });
+  const e = createPermissionEngine({ home: '/home/u', allow: ['WebFetch(domain:example.com)'] });
+  assert.equal(e.evaluate(call(web, { url: 'https://attacker.com/x' }), ctx).decision, 'ask');
+  assert.equal(e.evaluate(call(web, { url: 'https://example.com/x' }), ctx).decision, 'allow');
+  assert.equal(createPermissionEngine({ home: '/home/u' }).evaluate(call(web, { url: 'https://any.test/x' }), ctx).source, 'read-only', 'no allow rules: intrinsic approval unchanged');
+  assert.equal(createPermissionEngine({ home: '/home/u', allow: ['Read(src/**)'] }).evaluate(call(reader, { path: 'lib/a.ts' }), ctx).decision, 'allow', 'local read-only tools keep their approval');
+});

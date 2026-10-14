@@ -83,3 +83,19 @@ test('secrets: secretRedactor redacts tool results and model text but never tool
   assert.equal(redactedEvents.length, 2);
   assert.ok(!JSON.stringify(redactedEvents).includes(GH), 'events never carry secret values');
 });
+
+// Found by agents in the harness-forge research-market experiment (exchange-1, C66/C144).
+test('secrets: generic-secret redacts values containing & ! # $ % @', () => {
+  const pw = ['Tr0ub4dor', '&3xYZ9q7w'].join('');
+  assert.equal(redactString(`PASSWORD = "${pw}"`), 'PASSWORD = "[REDACTED:generic-secret]"');
+  assert.equal(redactString(`api_key='Zx9!Qw2#Er4$Ty6&Ui8@Op'`), "api_key='[REDACTED:generic-secret]'");
+  assert.equal(redactString('DB_PASSWORD=S3cret%Passw0rd&More!x'), 'DB_PASSWORD=[REDACTED:generic-secret]');
+  for (const t of ['password: correcthorsebatterystaple', 'author = "Jane Doe"', 'API_KEY="short&!"', 'password: "hunter2, then press @ and abcdefghijklmn"', 'const token = getToken(request1, opts)']) assert.equal(redactString(t), t);
+});
+
+test('secrets: url-credentials handles @ in the password and password-only URLs', () => {
+  assert.equal(redactString('postgres://app:P@ssw0rd!@db.internal:5432/prod'), 'postgres://app:[REDACTED:url-credentials]@db.internal:5432/prod');
+  assert.equal(redactString('redis://:onlypass123@cache.internal:6379'), 'redis://:[REDACTED:url-credentials]@cache.internal:6379');
+  assert.equal(redactString('https://user:hunter2hunter2@example.com/x'), 'https://user:[REDACTED:url-credentials]@example.com/x');
+  for (const t of ['git clone ssh://git@gitlab.com:22/org/repo.git', 'fetch https://example.com:8443/a/b?x=y@z', 'mysql://root:@localhost/db', 'see https://example.com/p:8080@name ok']) assert.equal(redactString(t), t);
+});
