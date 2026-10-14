@@ -9,6 +9,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - Task board: `complete()` re-checks the claim after the completion gate runs, so a gate that outlasts the claim TTL can no longer mark a task done that another agent took over, or delete that agent's lock. `renew()` now refuses expired claims (claim again instead), so it cannot overwrite a concurrent takeover.
 - `spawnSubagent` honors a definition's explicit `budget.limits` when the parent has no budget pool; previously they were ignored and the child ran unbounded.
 - Output parsing: the router's free-text fallback picks the route mentioned first instead of the longest route name anywhere ("code, not billing" no longer routes to billing); debate's `normalizeAnswer` uses the last `Answer:` line, so quoted peer answers no longer skew votes; `llmProfileTask` no longer lets the model override fields derived from hints (e.g. `contextRatio` from `contextTokens`/`contextWindow`).
+- `mapConcurrent` (used by parallel, map-reduce, best-of-N, debate and orchestrator-workers) stops starting new items after the first rejection, so a throwing callback no longer leaves other workers launching branches and spending budget. `bestOfN` with verifier selection but no `env` now emits a `degraded` progress event and documents that verifiers then run in an empty environment (file/command verifiers need `env`).
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

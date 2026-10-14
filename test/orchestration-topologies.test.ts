@@ -13,6 +13,7 @@ import {
   debate,
   evaluatorOptimizer,
   llmPairwiseJudge,
+  mapConcurrent,
   mapReduce,
   normalizeAnswer,
   orchestratorWorkers,
@@ -321,4 +322,26 @@ test('normalizeAnswer: the final Answer line wins over a quoted peer answer', ()
   assert.equal(normalizeAnswer('Reasoning...\n> Final answer: Paris.'), 'paris');
   assert.equal(normalizeAnswer("Agent 1's answer: 7 — but my answer: 8"), '8', 'last inline match when no line starts with Answer');
   assert.equal(normalizeAnswer('just 5'), 'just 5');
+});
+
+test('mapConcurrent: stops launching new items after the first failure', async () => {
+  const started: number[] = [];
+  const run = mapConcurrent([0, 1, 2, 3, 4, 5], 2, async (i) => {
+    started.push(i);
+    await new Promise((r) => setTimeout(r, i === 0 ? 1 : 5));
+    if (i === 0) throw new Error('boom');
+    return i;
+  });
+  await assert.rejects(run, /boom/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(started, [0, 1], 'no branch started after the failure');
+});
+
+test('bestOfN: verifier selection without env reports that verifiers cannot see candidate files', async () => {
+  const events: TopologyEvent[] = [];
+  const candidate = scripted(() => 'done').runner;
+  const verifier = customVerifier('file', async ({ env }) => env.exists('out.txt'));
+  const r = await bestOfN({ n: 2, candidate, verifiers: [verifier] })('q', { progress: (e) => events.push(e) });
+  assert.equal(r.candidates.every((c) => !c.pass), true);
+  assert.ok(events.some((e) => e.phase === 'degraded' && /no `env`/.test(String(e.data?.detail))));
 });
