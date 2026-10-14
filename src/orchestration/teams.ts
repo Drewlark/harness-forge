@@ -327,7 +327,9 @@ export class TaskBoard {
   /** Extend a claim you hold (heartbeat). */
   async renew(taskId: string, token: string): Promise<ClaimInfo | null> {
     const lock = await this.readLock(taskId);
-    if (!lock || lock.token !== token) return null;
+    // An expired claim may be taken over at any moment; renewing it would race the
+    // takeover and could overwrite the new holder's lock. Claim it again instead.
+    if (!lock || lock.token !== token || lock.expiresAt <= this.now()) return null;
     const renewed = { ...lock, expiresAt: this.now() + this.ttlMs };
     await this.store.write(this.lockFile(taskId), JSON.stringify(renewed));
     return renewed;
@@ -356,6 +358,11 @@ export class TaskBoard {
     if (gate && status === 'done') {
       const g = await gate({ ...task, status: 'claimed', claim: lock }, outcome.report);
       if (!g.pass) return { ok: false, reason: `Completion rejected by the board's gate: ${g.feedback ?? 'criteria not met'}. You still hold the claim; fix the issues and try again.` };
+      // The gate can be slow (a test suite): the claim may have expired and been taken over meanwhile.
+      const after = await this.readLock(taskId);
+      if (!after || after.token !== token || after.expiresAt <= this.now()) {
+        return { ok: false, reason: `Your claim on task ${taskId} expired while the completion gate ran${after && after.token !== token ? ` and ${after.agent} took it over` : ''}. Claim it again (renew earlier for long checks) before completing.` };
+      }
     }
     const updated: TaskItem = { ...task, state: status, report: outcome.report, completedBy: lock.agent, completedAt: this.now() };
     await this.store.write(this.taskFile(taskId), JSON.stringify(updated, null, 2));
