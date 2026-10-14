@@ -205,6 +205,25 @@ test('classifyTrajectory maps synthetic runs to MAST-like failure modes', () => 
   // Passing trials are skipped unless includePassing (process smells only).
   assert.deepEqual(classifyTrajectory({ ...repeat, pass: true }), []);
   assert.deepEqual(classifyTrajectory({ ...repeat, pass: true }, { includePassing: true }).map((l) => l.mode), ['step_repetition']);
+
+  // Re-running the check after each edit is the edit→verify loop, not repetition; a first-level stuck nudge is not evidence either.
+  const editVerify: AnalyzableTrial = {
+    events: [1, 2, 3].flatMap((i) => [toolEnd('write', { path: 'a.ts', content: `v${i}` }, i * 10), toolEnd('bash', { command: 'bash check.sh' }, i * 10 + 1)]).concat(ev({ type: 'custom', name: 'stuck', data: { signal: 'repeat', level: 1 } }, 99)),
+    result: result('completed', { finalText: 'ok' }),
+    pass: true,
+  };
+  assert.deepEqual(classifyTrajectory(editVerify, { includePassing: true }), []);
+  const rerunNoChange: AnalyzableTrial = { ...editVerify, events: [toolEnd('write', { path: 'a.ts', content: 'v' }, 1), ...[2, 3, 4].map((i) => toolEnd('bash', { command: 'bash check.sh' }, i))] };
+  assert.match(classifyTrajectory(rerunNoChange, { includePassing: true })[0].evidence, /repeated 3× with no workspace change in between/);
+});
+
+test('analyzeFailures keeps passing-trial smells out of the failure shares', () => {
+  const t = (pass: boolean, n: number): AnalyzableTrial => ({ events: [1, 2, 3].map((i) => toolEnd('read', { path: 'a.ts' }, n * 10 + i)), result: result('completed', { finalText: 'x' }), pass, graders: pass ? [] : [{ name: 'tests', pass: false, feedback: 'f', kind: 'outcome' }] });
+  const a = analyzeFailures([t(false, 1), t(true, 2), t(true, 3), t(true, 4)], { includePassing: true });
+  assert.equal(a.counts.step_repetition, 1);
+  assert.equal(a.passingCounts.step_repetition, 3);
+  assert.match(a.markdown, /\| step_repetition \| FC1\.3 Step repetition \| 1 \| 100% \|/);
+  assert.match(a.markdown, /### Process smells in passing trials \(3\)[\s\S]*\| step_repetition \| 3 \| 100% \|/);
 });
 
 test('analyzeFailures over real eval trials builds a histogram', async () => {
