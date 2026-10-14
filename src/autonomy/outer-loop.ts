@@ -16,7 +16,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { Session } from '../core/session.ts';
 import type { AgentConfig, AgentEventSink, Environment, HarnessPlugin, RunResult } from '../core/types.ts';
 import { budgetGovernor, BudgetPool } from './budget.ts';
-import { gitCommitAll, gitHead, gitRollback, gitTag, isGitRepo } from './checkpoint.ts';
+import { gitCommitAll, gitHead, gitIsDirty, gitRollback, gitTag, isGitRepo, isGitRoot } from './checkpoint.ts';
 import { runVerifiers, type VerificationResult, type Verifier } from './verifiers.ts';
 
 export type TaskStatus = 'todo' | 'done' | 'parked' | 'in_progress';
@@ -69,10 +69,15 @@ export function markdownTaskSource(file: string, env?: Environment): TaskSource 
       }
       const text = await read();
       const lines = text.split('\n');
-      const item = parse(text).find((t) => t.id === task.id);
+      // Titles can repeat (e.g. the same "Fix: …" re-added later): prefer the line the task was read
+      // from, else the first same-titled line not already in the target state.
+      const items = parse(text);
+      const at = (task as Partial<{ line: number }>).line;
+      const item = items.find((t) => t.line === at && t.id === task.id) ?? items.find((t) => t.id === task.id && t.status !== status);
       if (!item) return;
       const mark = status === 'done' ? 'x' : status === 'parked' ? '~' : ' ';
-      const noteText = note ? ` <!-- ${note.replace(/-->/g, '').replace(/\n/g, ' ').slice(0, 300)} -->` : '';
+      const kept = note ?? item.notes;
+      const noteText = kept ? ` <!-- ${kept.replace(/-->/g, '').replace(/\n/g, ' ').slice(0, 300)} -->` : '';
       lines[item.line] = lines[item.line].replace(/\[( |x|X|~)\]\s+(.+?)\s*(?:<!--.*?-->)?$/, `[${mark}] ${item.title}${noteText}`);
       await write(lines.join('\n'));
     },
@@ -102,8 +107,8 @@ export function featureListTaskSource(file: string, env: Environment): TaskSourc
       const list = await read();
       const i = list.findIndex((f, k) => id(f, k) === task.id);
       if (i < 0) return;
-      if (status === 'done') list[i].passes = true;
-      if (status === 'parked') list[i].parked = true;
+      list[i].passes = status === 'done';
+      list[i].parked = status === 'parked' || undefined;
       if (note) list[i].notes = note;
       await env.writeFile(file, JSON.stringify(list, null, 2) + '\n');
     },
@@ -136,6 +141,11 @@ export interface OuterLoopOptions {
   goalVerifiers?: Verifier[];
   /** Checks that detect cheating; failure → rollback to last green checkpoint. */
   integrity?: Verifier[];
+  /**
+   * Git checkpointing (only when the workspace is the root of a git repo; disabled for subdirectories
+   * of a larger repo). With rollback enabled, uncommitted changes present at start are committed as a
+   * baseline checkpoint first, or the loop refuses to start if `commit` is off.
+   */
   git?: { commit?: boolean; rollbackOnIntegrityFailure?: boolean; tagGreen?: string };
   budget?: BudgetPool;
   maxEpisodes?: number;
@@ -179,13 +189,27 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
   const maxEpisodes = opts.maxEpisodes ?? 50;
   const parkAfter = opts.parkAfter ?? 3;
   const maxFail = opts.maxConsecutiveFailures ?? 5;
-  const git = (await isGitRepo(opts.env)) ? opts.git ?? { commit: true, rollbackOnIntegrityFailure: true } : undefined;
-  let lastGreen = git ? await gitHead(opts.env) : null;
-  let consecutiveFailures = 0;
-  const findings = new Map<string, string>();
   const emit = (name: string, data: unknown) => {
     for (const s of opts.sinks ?? []) s({ type: 'custom', sessionId: 'outer-loop', agentPath: ['outer-loop'], ts: Date.now(), name, data });
   };
+  let git = (await isGitRepo(opts.env)) ? opts.git ?? { commit: true, rollbackOnIntegrityFailure: true } : undefined;
+  // `git add -A` / `reset --hard` act on the whole repository: only manage git when the workspace is its root.
+  if (git && !(await isGitRoot(opts.env))) {
+    emit('outer-loop.git-disabled', { reason: 'workspace is a subdirectory of a larger git repository' });
+    git = undefined;
+  }
+  let lastGreen = git ? await gitHead(opts.env) : null;
+  // Integrity rollback resets to lastGreen and cleans untracked files, which would destroy uncommitted
+  // work that predates the loop. Commit it as a baseline checkpoint first (or refuse when commits are off).
+  if (git?.rollbackOnIntegrityFailure && (await gitIsDirty(opts.env))) {
+    if (!git.commit) throw new Error('runOuterLoop: the git working tree has uncommitted changes and integrity rollback is enabled without commits; commit or stash them first (or set git.commit / disable git.rollbackOnIntegrityFailure)');
+    const sha = await gitCommitAll(opts.env, 'outer-loop baseline: uncommitted changes present before the loop started');
+    if (!sha) throw new Error('runOuterLoop: failed to commit a baseline checkpoint of pre-existing uncommitted changes');
+    lastGreen = sha;
+    emit('outer-loop.baseline', { sha });
+  }
+  let consecutiveFailures = 0;
+  const findings = new Map<string, string>();
   const finish = (status: OuterLoopStatus): OuterLoopResult => {
     emit('outer-loop.end', { status, episodes: episodes.length, costUsd: pool.costUsd });
     return { status, episodes, costUsd: pool.costUsd, durationMs: Date.now() - started };
@@ -230,7 +254,15 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
       signal: opts.signal ?? cfg.signal,
     });
     emit('episode.start', { episode, task });
+    const before = new Map((opts.tasks ? await opts.tasks.list() : []).map((t) => [t.id, t]));
     const result = await session.run(opts.prompt(ctx));
+    // Only harness verification marks tasks done: undo any ticks the agent wrote itself this episode.
+    if (opts.tasks) {
+      for (const t of await opts.tasks.list()) {
+        const prev = before.get(t.id);
+        if (t.status === 'done' && prev?.status !== 'done') await opts.tasks.update(t, prev?.status ?? 'todo', prev?.notes);
+      }
+    }
 
     const integrity = opts.integrity?.length ? await runVerifiers(opts.integrity, { env: opts.env }, 'all') : [];
     const integrityFailed = integrity.filter((r) => !r.pass);
@@ -269,6 +301,7 @@ export async function runOuterLoop(opts: OuterLoopOptions): Promise<OuterLoopRes
           await opts.tasks!.update(task, 'parked', `parked after ${task.attempts + 1} attempts: ${note.split('\n')[0].slice(0, 200)}`);
           record = { episode, task, result, verification, integrity, outcome: 'parked' };
         } else {
+          if (task) await opts.tasks!.update(task, 'todo');
           record = { episode, task, result, verification, integrity, outcome: 'red' };
         }
       }

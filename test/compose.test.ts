@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BLUEPRINTS, getBlueprint, verifyAssets } from '../src/compose/blueprints.ts';
-import { buildHarness } from '../src/compose/build.ts';
-import { BLUEPRINTS, getBlueprint } from '../src/compose/blueprints.ts';
 import { buildHarness, createProvider } from '../src/compose/build.ts';
 import { listComponents } from '../src/compose/registry.ts';
 import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';

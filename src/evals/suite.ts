@@ -104,6 +104,11 @@ export function harborTestGrader(opts: HarborTestGraderOptions): Grader {
     kind: 'outcome',
     async verify({ env, signal }) {
       const t = Date.now();
+      // The agent had write access to the workspace: drop anything it planted (reward files, conftest.py, …).
+      for (const dir of [testsDir, logsDir]) {
+        if (env.deleteFile) await env.deleteFile(dir);
+        else await env.exec(`rm -rf -- ${JSON.stringify(dir)}`, { timeoutMs: 60_000, signal });
+      }
       for (const [rel, content] of Object.entries(opts.tests)) await env.writeFile(`${testsDir}/${rel}`, content);
       await env.writeFile(`${logsDir}/verifier/.keep`, '');
       const vars = { LOGS_DIR: env.resolve(logsDir), VERIFIER_DIR: env.resolve(`${logsDir}/verifier`), TESTS_DIR: env.resolve(testsDir), WORKSPACE: env.cwd };
@@ -142,9 +147,16 @@ export function harborTestGrader(opts: HarborTestGraderOptions): Grader {
 export function parseSimpleToml(text: string): Record<string, any> {
   const root: Record<string, any> = {};
   let cur = root;
+  let pending = '';
   for (const raw of text.split('\n')) {
-    const line = stripComment(raw).trim();
+    // Multi-line arrays: accumulate lines until the brackets balance.
+    const line = `${pending}${pending ? ' ' : ''}${stripComment(raw).trim()}`.trim();
     if (!line) continue;
+    if (/^[A-Za-z0-9_\-."]+\s*=\s*\[/.test(line) && bracketDepth(line) > 0) {
+      pending = line;
+      continue;
+    }
+    pending = '';
     const sec = line.match(/^\[\s*([^\]]+?)\s*\]$/);
     if (sec) {
       cur = root;
@@ -155,6 +167,19 @@ export function parseSimpleToml(text: string): Record<string, any> {
     if (kv) cur[kv[1].replace(/^"|"$/g, '')] = parseTomlValue(kv[2].trim());
   }
   return root;
+}
+
+function bracketDepth(line: string): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') depth++;
+    else if (ch === ']') depth--;
+  }
+  return depth;
 }
 
 function stripComment(line: string): string {

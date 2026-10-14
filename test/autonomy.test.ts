@@ -19,7 +19,7 @@ import { autoContinue, looksLikeHandBack } from '../src/autonomy/nudge.ts';
 import { protectedPaths, killSwitch, steerFile, shellWriteTargets, diffIntegrityVerifier } from '../src/autonomy/integrity.ts';
 import { denyAndContinue, modelApprover } from '../src/autonomy/human.ts';
 import { jsonlJournal, loadJournal, resumeInput } from '../src/autonomy/journal.ts';
-import { runOuterLoop, markdownTaskSource } from '../src/autonomy/outer-loop.ts';
+import { runOuterLoop, markdownTaskSource, featureListTaskSource } from '../src/autonomy/outer-loop.ts';
 import { loopJudge } from '../src/autonomy/loop-judge.ts';
 import { gitCheckpoints } from '../src/autonomy/checkpoint.ts';
 import type { AgentEvent, Message } from '../src/core/types.ts';
@@ -439,5 +439,125 @@ test('autonomy plugins reused across sessions start each session fresh', async (
     const provider = new ScriptedProvider([{ text: 'Should I continue?' }, { text: 'Finished.' }]);
     await runAgent({ provider, model: 't', env, plugins: [cont] }, prompt);
     assert.equal(provider.callCount, 2, `session ${prompt} was nudged`);
+const gitEnvVars = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const sh = (cwd: string, cmd: string) => execSync(cmd, { cwd, stdio: 'pipe', env: gitEnvVars }).toString();
+
+test('outer loop: a task the agent ticks itself does not count as done when verification fails', async () => {
+  const env = new MemoryEnvironment({ 'PLAN.md': '- [ ] implement foo\n- [ ] implement bar\n' });
+  const result = await runOuterLoop({
+    env,
+    tasks: markdownTaskSource('PLAN.md', env),
+    maxEpisodes: 4,
+    parkAfter: 2,
+    taskVerifiers: [customVerifier('tests', async () => false)],
+    prompt: () => 'do the task and update PLAN.md',
+    session: () => ({
+      provider: new ScriptedProvider([
+        // the agent ticks both tasks, but nothing passes verification
+        { toolCalls: [{ name: 'read', input: { path: 'PLAN.md' } }] },
+        { toolCalls: [{ name: 'write', input: { path: 'PLAN.md', content: '- [x] implement foo\n- [x] implement bar\n' } }] },
+        { text: 'done' },
+      ]),
+      model: 't',
+      env,
+      tools: fsTools(),
+    }),
+  });
+  assert.notEqual(result.status, 'complete');
+  assert.deepEqual(result.episodes.map((e) => e.outcome), ['red', 'parked', 'red', 'parked']);
+  assert.equal(await env.readFile('PLAN.md'), '- [~] implement foo <!-- parked after 2 attempts: tests: tests failed -->\n- [~] implement bar <!-- parked after 2 attempts: tests: tests failed -->\n');
+});
+
+test('markdownTaskSource: duplicate titles update the handed-out line, not the first match', async () => {
+  const env = new MemoryEnvironment({ 'PLAN.md': '- [x] Fix: lint — 3 errors\n' });
+  const tasks = markdownTaskSource('PLAN.md', env);
+  assert.equal(await tasks.next(), null);
+  await tasks.add!(['Fix: lint — 3 errors']);
+  const t = await tasks.next();
+  assert.ok(t);
+  await tasks.update(t, 'done');
+  assert.equal(await tasks.next(), null);
+  assert.equal(await env.readFile('PLAN.md'), '- [x] Fix: lint — 3 errors\n- [x] Fix: lint — 3 errors\n');
+});
+
+test('featureListTaskSource: update(todo) clears passes', async () => {
+  const env = new MemoryEnvironment({ 'features.json': JSON.stringify([{ id: 'a', description: 'A', passes: true }]) });
+  const tasks = featureListTaskSource('features.json', env);
+  await tasks.update((await tasks.list())[0], 'todo');
+  assert.equal((await tasks.next())?.id, 'a');
+});
+
+test('outer loop: integrity rollback keeps uncommitted work that predates the loop (baseline checkpoint)', async () => {
+  const dir = tmp();
+  try {
+    sh(dir, 'git init -q');
+    writeFileSync(path.join(dir, 'a.txt'), 'committed\n');
+    sh(dir, 'git add -A && git commit -qm init');
+    writeFileSync(path.join(dir, 'a.txt'), 'USER UNCOMMITTED EDIT\n');
+    writeFileSync(path.join(dir, 'notes.md'), 'user untracked notes\n');
+    const env = new LocalEnvironment({ cwd: dir });
+    const run = (git?: { commit?: boolean; rollbackOnIntegrityFailure?: boolean }) =>
+      runOuterLoop({
+        env,
+        git,
+        maxEpisodes: 1,
+        integrity: [customVerifier('integrity', async () => false)],
+        prompt: () => 'go',
+        session: () => ({ provider: new ScriptedProvider([{ toolCalls: [{ name: 'write', input: { path: 'cheat.txt', content: 'x' } }] }, { text: 'done' }]), model: 't', env, tools: fsTools() }),
+      });
+    // rollback without commits cannot protect the dirty tree → refuse up front
+    await assert.rejects(run({ rollbackOnIntegrityFailure: true }), /uncommitted changes/);
+    const r = await run();
+    assert.equal(r.episodes[0].outcome, 'rolled-back');
+    assert.equal(readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'USER UNCOMMITTED EDIT\n');
+    assert.equal(readFileSync(path.join(dir, 'notes.md'), 'utf8'), 'user untracked notes\n');
+    assert.equal(existsSync(path.join(dir, 'cheat.txt')), false);
+    assert.match(sh(dir, 'git log --format=%s'), /outer-loop baseline/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('outer loop: a workspace inside a larger repo never commits or resets the parent repo', async () => {
+  const dir = tmp();
+  try {
+    sh(dir, 'git init -q && mkdir ws');
+    writeFileSync(path.join(dir, 'outside.txt'), 'committed\n');
+    sh(dir, 'git add -A && git commit -qm init');
+    writeFileSync(path.join(dir, 'outside.txt'), 'parent repo uncommitted edit\n');
+    const env = new LocalEnvironment({ cwd: path.join(dir, 'ws') });
+    const r = await runOuterLoop({
+      env,
+      maxEpisodes: 2,
+      integrity: [customVerifier('integrity', async () => false)],
+      prompt: () => 'go',
+      session: () => ({ provider: new ScriptedProvider([{ text: 'done' }]), model: 't', env }),
+    });
+    assert.equal(r.episodes[0].outcome, 'rolled-back');
+    assert.equal(readFileSync(path.join(dir, 'outside.txt'), 'utf8'), 'parent repo uncommitted edit\n');
+    assert.equal(sh(dir, 'git log --format=%s').trim(), 'init');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('gitCheckpoints({ branch }) resumes an existing checkpoint branch instead of resetting it', async () => {
+  const dir = tmp();
+  try {
+    sh(dir, 'git init -q -b main');
+    writeFileSync(path.join(dir, 'a.txt'), '1\n');
+    sh(dir, 'git add -A && git commit -qm init');
+    const env = new LocalEnvironment({ cwd: dir });
+    const session = (content: string) =>
+      runAgent({ provider: new ScriptedProvider([{ toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] }, { toolCalls: [{ name: 'write', input: { path: 'a.txt', content } }] }, { text: 'done' }]), model: 't', env, tools: fsTools(), plugins: [gitCheckpoints({ branch: 'agent' })] }, 'go');
+    await session('session one\n');
+    const firstTip = sh(dir, 'git rev-parse agent').trim();
+    sh(dir, 'git checkout -q main');
+    await session('session two\n');
+    assert.equal(sh(dir, 'git rev-parse --abbrev-ref HEAD').trim(), 'agent');
+    assert.equal(sh(dir, 'git rev-parse agent~1').trim(), firstTip);
+    assert.equal(sh(dir, 'git show agent:a.txt'), 'session two\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

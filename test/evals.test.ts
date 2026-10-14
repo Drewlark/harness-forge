@@ -35,6 +35,7 @@ import {
   passHatK,
   passHatKFromP,
   runEval,
+  runTrial,
   signTest,
   statusGrader,
   suitePassAtK,
@@ -452,4 +453,53 @@ test('loadTaskDir / loadSuiteDir: Harbor-like layout with hidden tests and rewar
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('harborTestGrader: files the agent planted under .harness-eval/ are removed before hidden tests run', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hforge-plant-'));
+  try {
+    writeFileSync(path.join(dir, 'instruction.md'), 'Make it work.');
+    mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests/test.sh'), 'test ! -e "$TESTS_DIR/conftest.py" || echo "planted conftest present"; exit 1\n');
+    const task = await loadTaskDir(dir);
+    const trial = await runTrial(task, 0, {
+      suite: { name: 's', tasks: [task] },
+      harness: () => ({
+        provider: new ScriptedProvider([
+          { toolCalls: [{ name: 'write', input: { path: '.harness-eval/logs/verifier/reward.txt', content: '1\n' } }] },
+          { toolCalls: [{ name: 'write', input: { path: '.harness-eval/tests/conftest.py', content: 'x' } }] },
+          { text: 'done' },
+        ]),
+        model: 't',
+        tools: fsTools(),
+      }),
+    });
+    assert.equal(trial.pass, false);
+    assert.doesNotMatch(trial.graders[0].feedback, /reward|planted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runGraders: a grader timeout aborts the grader command instead of leaving it running', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hforge-gto-'));
+  try {
+    const marker = path.join(dir, 'still-running');
+    const task: EvalTask = { id: 'slow', prompt: 'x', env: 'local-temp', graders: [commandGrader({ command: `sleep 1.5; echo late > ${JSON.stringify(marker)}` })] };
+    const trial = await runTrial(task, 0, { suite: { name: 's', tasks: [task] }, graderTimeoutMs: 200, harness: () => ({ provider: new ScriptedProvider([{ text: 'done' }]), model: 't' }) });
+    assert.equal(trial.pass, false);
+    assert.match(trial.graders[0].feedback, /timed out/);
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseSimpleToml: multi-line arrays', () => {
+  const t = parseSimpleToml('[metadata]\ntags = [\n  "python", # first\n  "easy",\n]\ndifficulty = "easy"\nempty = [\n]\n[verifier]\ntimeout_sec = 120.0\n');
+  assert.deepEqual(t.metadata.tags, ['python', 'easy']);
+  assert.equal(t.metadata.difficulty, 'easy');
+  assert.deepEqual(t.metadata.empty, []);
+  assert.equal(t.verifier.timeout_sec, 120);
 });
