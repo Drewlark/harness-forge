@@ -379,3 +379,37 @@ test('anthropicMemoryToolHandler: memory_20250818 commands, path validation, ind
   ]);
   assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), tools: [tool] }, 'go')).status, 'completed');
 });
+
+test('memoryPlugin readOnly is enforced with commandSet anthropic', async () => {
+  const dir = path.join(root, 'mem-ro');
+  write('mem-ro/a.md', 'keep');
+  const plugin = memoryPlugin({ dir, readOnly: true, commandSet: 'anthropic' });
+  const tool = plugin.tools![0];
+  assert.equal(tool.annotations?.readOnly, true);
+  assert.deepEqual((tool.inputSchema as any).properties.command.enum, ['view']);
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'memory', input: { command: 'view', path: '/memories/a.md' } }, { name: 'memory', input: { command: 'create', path: '/memories/b.md', file_text: 'x' } }, { name: 'memory', input: { command: 'delete', path: '/memories/a.md' } }] },
+    (req) => {
+      const [view, create, del] = lastToolResults(req);
+      assert.match(String(view.content), /1\tkeep/);
+      assert.equal(create.isError, true);
+      assert.equal(del.isError, true);
+      return { text: 'done' };
+    },
+  ]);
+  assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), plugins: [plugin] }, 'go')).status, 'completed');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['a.md']);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), 'keep');
+});
+
+test('anthropicMemoryToolHandler: str_replace/insert write exactly the edited text (frontmatter untouched)', async () => {
+  const dir = path.join(root, 'mem-exact');
+  const h = anthropicMemoryToolHandler(dir);
+  const fm = '---\nname: a\n# keep this comment\ntags: [x, y]\n---\n';
+  await h.execute({ command: 'create', path: '/memories/a.md', file_text: `${fm}L1 foo\nL2\n` });
+  await h.execute({ command: 'str_replace', path: '/memories/a.md', old_str: 'foo', new_str: 'bar' });
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), `${fm}L1 bar\nL2\n`);
+  // Line 6 is "L1 bar" as the model last viewed it; inserting after it must land right below.
+  await h.execute({ command: 'insert', path: '/memories/a.md', insert_line: 6, insert_text: 'X' });
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), `${fm}L1 bar\nX\nL2\n`);
+});
