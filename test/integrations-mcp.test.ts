@@ -365,6 +365,15 @@ test('connectMcpServers + plugin; failures reported; mcpPlugin meta-tools connec
   assert.equal(Object.keys(plug.clients).length, 0, 'clients closed at session end');
 });
 
+test('connectMcpServers: stdio shutdownGraceMs reaches the client transport params', async () => {
+  const conn = await connectMcpServers({ servers: { s: { command: process.execPath, args: [serverScript], env: { MODE: 'modern' }, shutdownGraceMs: 50, probeTimeoutMs: 500 } } });
+  try {
+    assert.equal((conn.clients.s.options.server as { shutdownGraceMs?: number }).shutdownGraceMs, 50);
+  } finally {
+    await conn.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Streamable HTTP
 // ---------------------------------------------------------------------------
