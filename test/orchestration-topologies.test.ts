@@ -14,8 +14,10 @@ import {
   evaluatorOptimizer,
   llmPairwiseJudge,
   mapReduce,
+  normalizeAnswer,
   orchestratorWorkers,
   parallel,
+  parseRoute,
   pipeline,
   router,
   syntheticResult,
@@ -304,4 +306,19 @@ test('tournament: pairwise Elo ranking with a judge', async () => {
   const r2 = await tournament({ candidates: many, judge, pairing: 'swiss' })('q');
   assert.equal(r2.winner, 9);
   assert.ok(r2.matches.length < 45, 'swiss plays fewer matches than round-robin');
+});
+
+test('parseRoute: free text picks the route mentioned first, not the longest name', () => {
+  const names = ['code', 'billing'];
+  assert.equal(parseRoute('code — this is a stack trace question, not billing', names), 'code');
+  assert.equal(parseRoute('Route: billing (not code)', names), 'billing');
+  assert.equal(parseRoute('billing support please', ['billing', 'billing support']), 'billing support', 'longer name wins at the same position');
+  assert.equal(parseRoute('neither', names), null);
+});
+
+test('normalizeAnswer: the final Answer line wins over a quoted peer answer', () => {
+  assert.equal(normalizeAnswer("Agent 2's answer: 41 is off by one because of the fencepost.\nI re-checked the loop bounds.\nAnswer: 42"), '42');
+  assert.equal(normalizeAnswer('Reasoning...\n> Final answer: Paris.'), 'paris');
+  assert.equal(normalizeAnswer("Agent 1's answer: 7 — but my answer: 8"), '8', 'last inline match when no line starts with Answer');
+  assert.equal(normalizeAnswer('just 5'), 'just 5');
 });

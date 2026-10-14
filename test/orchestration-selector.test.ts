@@ -115,3 +115,12 @@ test('llmProfileTask: model fills fields, invalid values ignored, hints win', as
   const fallback = await llmProfileTask(junk, 'm', 'Research competitors');
   assert.equal(fallback.sources.writes, 'heuristic');
 });
+
+test('llmProfileTask: the model cannot override fields derived from hints (contextRatio)', async () => {
+  const provider = new ScriptedProvider([{ text: JSON.stringify({ contextRatio: 0.1, toolCount: 3 }) }]);
+  const p = await llmProfileTask(provider, 'm', 'summarize the docs', { contextTokens: 3_000_000, contextWindow: 200_000 });
+  assert.equal(p.contextRatio, 15);
+  assert.equal(p.sources.contextRatio, 'hint');
+  assert.equal(p.toolCount, 3, 'non-hint fields still come from the model');
+  assert.equal(p.sources.toolCount, 'llm');
+});
