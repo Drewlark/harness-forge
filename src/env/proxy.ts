@@ -54,6 +54,12 @@ for (const [a, p] of [
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
   ['224.0.0.0', 4],
+  // Same reserved/documentation ranges as the web_fetch SSRF guard (integrations/web.ts).
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['240.0.0.0', 4],
 ] as const)
   PRIVATE.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [
@@ -62,16 +68,50 @@ for (const [a, p] of [
   ['fc00::', 7],
   ['fe80::', 10],
   ['ff00::', 8],
+  ['2001:db8::', 32],
 ] as const)
   PRIVATE.addSubnet(a, p, 'ipv6');
 
-/** True for loopback / RFC1918 / link-local / CGNAT / unspecified / multicast addresses (incl. v4-mapped v6). */
+/** Expand an IPv6 string (at most one `::`, optional trailing dotted IPv4) into 8 groups, or null. */
+function expandV6(ip: string): number[] | null {
+  let addr = ip.toLowerCase().split('%')[0];
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(addr);
+  if (v4) {
+    const n = v4[1].split('.').reduce((acc, o) => (acc << 8) + Number(o), 0) >>> 0;
+    addr = addr.slice(0, -v4[1].length) + `${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`;
+  }
+  const halves = addr.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const parts = [...head, ...Array(Math.max(0, fill)).fill('0'), ...tail].map((h) => parseInt(h || '0', 16));
+  return parts.length === 8 && parts.every((x) => Number.isInteger(x) && x >= 0 && x <= 0xffff) ? parts : null;
+}
+
+/**
+ * The IPv4 destination an IPv6 address tunnels to, or null: v4-mapped `::ffff:0:0/96` (in
+ * either spelling — getaddrinfo returns `::ffff:7f00:1`), NAT64 `64:ff9b::/96` and 6to4
+ * `2002::/16`. An attacker-controlled AAAA record for an allowlisted host can otherwise
+ * point the sandbox at 127.0.0.1, 10.x or 169.254.169.254 past the v4 blocklist.
+ */
+function embeddedIPv4(address: string): string | null {
+  const p = expandV6(address);
+  if (!p) return null;
+  const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  if (p.slice(0, 5).every((x) => x === 0) && p[5] === 0xffff) return v4(p[6], p[7]);
+  if (p[0] === 0x64 && p[1] === 0xff9b) return v4(p[6], p[7]);
+  if (p[0] === 0x2002) return v4(p[1], p[2]);
+  return null;
+}
+
+/** True for loopback / RFC1918 / link-local / CGNAT / unspecified / multicast / reserved addresses, incl. IPv6 addresses that embed one. */
 export function isPrivateAddress(address: string): boolean {
   const fam = net.isIP(address);
   if (fam === 4) return PRIVATE.check(address, 'ipv4');
   if (fam === 6) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-    if (mapped) return PRIVATE.check(mapped[1], 'ipv4');
+    const inner = embeddedIPv4(address);
+    if (inner && PRIVATE.check(inner, 'ipv4')) return true;
     return PRIVATE.check(address, 'ipv6');
   }
   return false;

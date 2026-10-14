@@ -364,8 +364,18 @@ export function webSearchTool(opts: WebSearchOptions): Tool {
     annotations: { readOnly: true, openWorld: true, untrustedOutput: true, exfiltration: true, parallelSafe: true, effect: 'none' },
     async execute({ query, max_results, allowed_domains }, ctx) {
       const n = Math.min(max_results ?? maxResults, maxResults);
-      let allow = opts.allowDomains;
-      if (allowed_domains?.length) allow = allow?.length ? allowed_domains.filter((d) => opts.allowDomains!.some((a) => hostMatches(d, a))) : allowed_domains;
+      const configured = opts.allowDomains?.length ? opts.allowDomains : undefined;
+      let allow = configured;
+      if (allowed_domains?.length) allow = configured ? allowed_domains.filter((d) => configured.some((a) => hostMatches(d, a))) : allowed_domains;
+      // The configured list is an upper bound: an empty intersection must not switch filtering
+      // off (nor reach a backend as `[]`, which most read as "unrestricted").
+      if (allow && !allow.length) {
+        return {
+          content: `No results for "${query}": none of the requested domains (${allowed_domains!.join(', ')}) are in the allowed domain list (${configured!.join(', ')}). Search again with an allowed domain or without allowed_domains.`,
+          untrusted: true,
+          meta: { query, count: 0 },
+        };
+      }
       let results: WebSearchResult[];
       try {
         results = await opts.backend(query, { maxResults: n, allowDomains: allow, signal: ctx.signal });

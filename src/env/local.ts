@@ -6,7 +6,7 @@
  * should not be trusted with the whole machine.
  */
 import { spawn } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { promises as fs, statSync } from 'node:fs';
 import path from 'node:path';
 import type { DirEntry, Environment, ExecOptions, ExecResult, FileStat } from '../core/types.ts';
 import { newId } from '../core/util.ts';
@@ -28,6 +28,18 @@ export interface LocalEnvironmentOptions {
   description?: string;
 }
 
+/**
+ * Why a command cannot start in `cwd`, or null. spawn() blames the program for a bad cwd
+ * (`spawn /bin/bash ENOENT`, or `spawn bwrap ENOENT` under a sandbox) and throws ENOTDIR
+ * synchronously for a file, which made exec() reject instead of resolving an ExecResult.
+ */
+function describeBadCwd(cwd: string): string | null {
+  const st = statSync(cwd, { throwIfNoEntry: false });
+  if (!st) return `no such working directory: ${cwd} (the command was not run)`;
+  if (!st.isDirectory()) return `working directory is not a directory: ${cwd} (the command was not run)`;
+  return null;
+}
+
 export function spawnCapture(
   file: string,
   args: string[],
@@ -35,6 +47,11 @@ export function spawnCapture(
 ): Promise<ExecResult> {
   return new Promise((resolve) => {
     const started = Date.now();
+    // An already-aborted signal must not start the command (same result as RemoteEnvironment).
+    if (opts.signal?.aborted) {
+      resolve({ exitCode: 130, stdout: '', stderr: '[aborted]', timedOut: false, truncated: false, durationMs: 0 });
+      return;
+    }
     const child = spawn(file, args, { cwd: opts.cwd, env: opts.env as NodeJS.ProcessEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
@@ -55,6 +72,15 @@ export function spawnCapture(
     };
     child.stdout.on('data', (c: Buffer) => cap(c, 'out'));
     child.stderr.on('data', (c: Buffer) => cap(c, 'err'));
+    // A command that exits without reading all of its stdin (`true`, `head -c 5`, a timeout
+    // kill) makes the pending write emit EPIPE on child.stdin; unhandled, that is an uncaught
+    // exception that kills the whole harness process. Report it and let the result land.
+    let stdinFailed = false;
+    child.stdin.on('error', (err: NodeJS.ErrnoException) => {
+      if (stdinFailed) return;
+      stdinFailed = true;
+      stderr += `\n[stdin: ${err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED' ? 'the command closed stdin before consuming all of it' : `write failed (${err.code ?? err.message})`}]`;
+    });
     const kill = () => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -119,6 +145,8 @@ export class LocalEnvironment implements Environment {
     const cwd = o.cwd ? this.resolve(o.cwd) : this.cwd;
     const shell = this.opts.shell ?? '/bin/bash';
     const [file, args] = this.opts.wrapCommand ? this.opts.wrapCommand(command, cwd) : [shell, ['-c', command]];
+    const badCwd = describeBadCwd(cwd);
+    if (badCwd) return { exitCode: 1, stdout: '', stderr: badCwd, timedOut: false, truncated: false, durationMs: 0 };
     return spawnCapture(file, args, {
       cwd,
       env: { ...(this.opts.env ?? process.env), ...(o.env ?? {}) },
