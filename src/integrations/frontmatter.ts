@@ -168,7 +168,7 @@ function parseMap(lines: Line[], pos: { i: number }, indent: number, errors: str
         while (pos.i < lines.length && !closesQuote(value)) value += ' ' + lines[pos.i++].text.trim();
       }
       if (cont.length) value = [stripComment(value), ...cont].join(' ');
-      out[key] = parseScalar(quoted ? value : stripComment(value));
+      out[key] = parseScalar(stripComment(value));
     }
   }
   return out;

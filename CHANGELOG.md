@@ -45,6 +45,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `spawnSubagent` honors a definition's explicit `budget.limits` when the parent has no budget pool; previously they were ignored and the child ran unbounded.
 - Output parsing: the router's free-text fallback picks the route mentioned first instead of the longest route name anywhere ("code, not billing" no longer routes to billing); debate's `normalizeAnswer` uses the last `Answer:` line, so quoted peer answers no longer skew votes; `llmProfileTask` no longer lets the model override fields derived from hints (e.g. `contextRatio` from `contextTokens`/`contextWindow`).
 - `mapConcurrent` (used by parallel, map-reduce, best-of-N, debate and orchestrator-workers) stops starting new items after the first rejection, so a throwing callback no longer leaves other workers launching branches and spending budget. `bestOfN` with verifier selection but no `env` now emits a `degraded` progress event and documents that verifiers then run in an empty environment (file/command verifiers need `env`).
+- `htmlToMarkdown`: elements are dropped as hidden only for the `hidden` attribute, `aria-hidden="true"` or inline `display:none` (a class such as `overflow-hidden` no longer empties the page); blank lines inside `<pre>` are preserved; `<li><p>…</p></li>` renders as `- …`; tables get the GFM header separator row; `<!DOCTYPE>`/`<?xml?>` no longer leak when `<body>` is omitted.
+- `memoryPlugin({ readOnly: true, commandSet: 'anthropic' })` now exposes only `view` and rejects mutating commands; previously `readOnly` was ignored for the Anthropic command set.
+- Anthropic memory tool `str_replace`/`insert` write exactly the edited text, like the SDK reference implementation; they no longer re-serialize frontmatter (dropping comments, reformatting lists) or inject a `modified:` line that shifted the line numbers the model had just viewed.
+- `loadSkills` follows symlinked skill directories and `SKILL.md` files (previously skipped because `Dirent` reports symlinks as neither file nor directory); each real directory is visited once, so symlink cycles terminate.
+- Frontmatter parser strips a trailing `# comment` after a quoted scalar (`name: "x"  # id` now yields `x`, not the quotes and comment).
+- `connectMcpServers`/`mcpPlugin` pass a stdio server's `shutdownGraceMs` through to the transport instead of dropping it.
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.
