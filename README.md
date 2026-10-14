@@ -49,6 +49,7 @@ No API key? These examples use a scripted model:
 - `node examples/02-custom-component.ts`: writing a component
 - `node examples/04-orchestrator-workers.ts`: fan-out
 - `node examples/05-ablation.ts`: measuring whether each component improves results enough to justify its cost
+- `node examples/06-judge-audit.ts`: auditing an LLM judge for position bias, rotation instability, intransitivity and agreement with a reference (set `JUDGE_BASE_URL`/`JUDGE_MODEL` to audit a real model)
 
 ### Let a model design the harness
 ```bash
