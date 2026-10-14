@@ -436,3 +436,55 @@ test('gitCheckpoints({ branch }) resumes an existing checkpoint branch instead o
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('loopJudge, denyAndContinue and gitCheckpoints keep per-session state when reused across sessions', async () => {
+  // denyAndContinue: two denials in session 1 must not count toward session 2's escalation.
+  const deny = denyAndContinue({ maxConsecutive: 3 });
+  const env = new MemoryEnvironment().onExec(() => ({ exitCode: 0, stdout: '', stderr: '', durationMs: 0 }));
+  const ask = [{ event: 'tool.call' as const, handler: () => ({ decision: 'ask' as const, reason: 'needs approval' }) }];
+  const twoDenials = () => new ScriptedProvider([1, 2].map(() => ({ toolCalls: [{ name: 'bash', input: { command: 'git push' } }] })).concat([{ text: 'gave up' } as any]));
+  assert.equal((await runAgent({ provider: twoDenials(), model: 't', env, tools: [bashTool()], hooks: ask, permissions: deny }, 'a')).status, 'completed');
+  assert.equal((await runAgent({ provider: twoDenials(), model: 't', env, tools: [bashTool()], hooks: ask, permissions: deny }, 'b')).status, 'completed');
+
+  // loopJudge: turn numbers restart per session, so session 2 is judged from afterTurns again.
+  const judge = new ScriptedProvider([{ text: '{"loop": false, "confidence": 0}' }], { onExhausted: 'repeat-last' });
+  const lj = loopJudge({ provider: judge, model: 'j', afterTurns: 2, minInterval: 50, maxInterval: 50 });
+  const reads = () => new ScriptedProvider([1, 2, 3].map(() => ({ toolCalls: [{ name: 'read', input: { path: 'a.txt' } }] })).concat([{ text: 'end' } as any]));
+  const env2 = new MemoryEnvironment({ 'a.txt': 'x' });
+  await runAgent({ provider: reads(), model: 't', env: env2, tools: fsTools(), plugins: [lj] }, 'a');
+  const afterFirst = judge.callCount;
+  await runAgent({ provider: reads(), model: 't', env: env2, tools: fsTools(), plugins: [lj] }, 'b');
+  assert.ok(afterFirst >= 1 && judge.callCount > afterFirst, `judge calls: ${afterFirst} then ${judge.callCount}`);
+
+  // gitCheckpoints: one instance, two workspaces — the second repo gets its own checkpoint.
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const dirs = [tmp(), tmp()];
+  try {
+    const cp = gitCheckpoints({ on: ['stop'] });
+    for (const d of dirs) {
+      execSync('git init -q && git commit -q --allow-empty -m base', { cwd: d, env: gitEnv });
+      const provider = new ScriptedProvider([{ toolCalls: [{ name: 'write', input: { path: 'f.txt', content: d } }] }, { text: 'done' }]);
+      await runAgent({ provider, model: 't', env: new LocalEnvironment({ cwd: d }), tools: fsTools(), plugins: [cp] }, 'write');
+      assert.match(execSync('git log --oneline', { cwd: d }).toString(), /checkpoint/, `checkpoint in ${d}`);
+    }
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('gitCheckpoints does not commit the enclosing repository from a subdirectory workspace', async () => {
+  const dir = tmp();
+  try {
+    const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    execSync('git init -q && git commit -q --allow-empty -m base && mkdir -p sub', { cwd: dir, env: gitEnv });
+    writeFileSync(path.join(dir, 'user-notes.md'), 'uncommitted user work\n');
+    const events: AgentEvent[] = [];
+    const provider = new ScriptedProvider([{ toolCalls: [{ name: 'write', input: { path: 'f.txt', content: 'x' } }] }, { text: 'done' }]);
+    await runAgent({ provider, model: 't', env: new LocalEnvironment({ cwd: path.join(dir, 'sub') }), tools: fsTools(), plugins: [gitCheckpoints({ on: ['stop'] })], sinks: [(e) => void events.push(e)] }, 'write');
+    assert.equal(execSync('git rev-list --count HEAD', { cwd: dir }).toString().trim(), '1', 'no checkpoint commit in the parent repo');
+    assert.match(execSync('git status --porcelain', { cwd: dir }).toString(), /user-notes\.md/);
+    assert.ok(events.some((e) => e.type === 'custom' && e.name === 'checkpoint.disabled'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

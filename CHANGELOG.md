@@ -5,6 +5,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 ## [Unreleased]
 
 ### Fixed
+- `loopJudge`, `denyAndContinue`/`modelApprover` denial counters and `gitCheckpoints` keep their state per session, so a plugin instance reused across outer-loop episodes or subagents no longer carries turn schedules, denial counts or a cached repository check into the next session. `gitCheckpoints` also stops (and emits `checkpoint.disabled`) when the workspace is a subdirectory of a larger repository, instead of committing the enclosing repo with `git add -A`.
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
 - Outer loop: only harness verification marks a task done. Ticks the agent writes into the plan during an episode are reverted, and a task that fails verification is reset to todo, so the loop no longer reports `complete` for tasks that never passed.
 - `markdownTaskSource` updates the line a task was read from, so a re-added task with the same title as a done one (e.g. a repeated `Fix: …`) can be completed instead of looping until `maxEpisodes`. `featureListTaskSource` now handles `update(task, 'todo')`.
