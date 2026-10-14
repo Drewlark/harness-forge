@@ -296,13 +296,17 @@ export interface EgressDecision {
   matched?: string;
 }
 
-/** Hostname-level network decision (before DNS). Deny patterns win over allow patterns. */
+/**
+ * Hostname-level network decision (before DNS). Deny patterns win over allow patterns.
+ * A `host:port` allow entry opens that port only, so with no port in hand it matches nothing
+ * (it must not grant every port); a port-bound deny entry still matches an unknown port.
+ */
 export function checkHost(policy: NetworkPolicy, host: string, port?: number): EgressDecision {
   if (policy.mode === 'none') return { allowed: false, reason: 'network access is disabled (mode none)' };
   if (policy.mode === 'all') return { allowed: true, reason: 'network mode all' };
   const denied = (policy.deny ?? []).find((p) => matchHostPattern(p, host, port));
   if (denied) return { allowed: false, reason: `host ${host} matches deny pattern "${denied}"` };
-  const matched = policy.allow.find((p) => matchHostPattern(p, host, port));
+  const matched = policy.allow.find((p) => matchHostPattern(p, host, port) && (port !== undefined || parseHostPattern(p).port === undefined));
   if (!matched) return { allowed: false, reason: `host ${host}${port ? `:${port}` : ''} is not in the network allowlist (${policy.allow.join(', ') || 'empty'})` };
   return { allowed: true, reason: `matches "${matched}"`, matched };
 }
