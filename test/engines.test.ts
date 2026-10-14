@@ -170,16 +170,20 @@ test('engine abort kills the whole process group; timeout maps to budget_exceede
       `import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 const child = spawn('sleep', ['30'], { stdio: 'ignore' });
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));
 console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'hang', model: 'm' }));
+// Write then rename so the test never reads a created-but-empty file.
+fs.writeFileSync(${JSON.stringify(pidFile + '.tmp')}, String(child.pid));
+fs.renameSync(${JSON.stringify(pidFile + '.tmp')}, ${JSON.stringify(pidFile)});
 process.on('SIGTERM', () => {}); // ignore TERM: the engine must escalate to SIGKILL
 setInterval(() => {}, 1000);`,
     );
     const engine = new ClaudeCodeEngine({ bin, killGraceMs: 200 });
     const ac = new AbortController();
     const started = Date.now();
-    const pending = engine.run('x', { cwd: dir, signal: ac.signal });
-    while (!existsSync(pidFile)) await new Promise((r) => setTimeout(r, 20));
+    let sawInit = false;
+    const pending = engine.run('x', { cwd: dir, signal: ac.signal, sinks: [() => void (sawInit = true)] });
+    // Abort only once the grandchild exists and the engine has parsed the init line (the session id comes from it).
+    while (!existsSync(pidFile) || !sawInit) await new Promise((r) => setTimeout(r, 20));
     ac.abort();
     const aborted = await pending;
     assert.equal(aborted.status, 'aborted');
