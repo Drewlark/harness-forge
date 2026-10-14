@@ -12,6 +12,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 - `model.callTimeoutMs` in the spec and `--call-timeout-minutes` on the CLI set the per-call timeout of `providers/resilience`, for slow local models.
+- Comparison and ablation reports adjust sign-test p-values with Holm–Bonferroni when several variants or removals share one baseline, so a single lucky variant isn't reported as significant. Comparison reports also state the smallest paired difference the suite can detect at 80% power.
 - Eval reports count unfinished trials (timed out or crashed) per variant and how many of them the graders passed anyway, since graders score whatever the workspace holds. `requireFinished` (`--require-finished`) counts them as failures.
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.
 - Contributing guide, editor config and GitHub Actions CI (typecheck, tests, generated-docs check).

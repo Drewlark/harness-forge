@@ -10,8 +10,8 @@
  *
  * Marginal effect of component X = score(base) − score(base without X), per task, with
  * paired bootstrap CI and sign test (stats.ts). Verdict: 'helps' / 'hurts' when the paired
- * comparison is significant (bootstrap CI excludes 0 and sign-test p < α) in that
- * direction, otherwise 'no detectable effect'
+ * comparison is significant (bootstrap CI excludes 0 and sign-test p < α, Holm-adjusted
+ * across all removals in the grid) in that direction, otherwise 'no detectable effect'
  * (with the cost delta so free-riding components can be retired). Small suites only
  * detect large effects (≈49 tasks for 10pp at σ_d=0.25), so the report states the
  * minimum detectable effect for the suite size.
@@ -19,7 +19,7 @@
 import type { AgentConfig, HarnessPlugin, HookRegistration, Tool } from '../core/types.ts';
 import { fmtUsd, mdTable } from '../telemetry/util.ts';
 import { runEval, type EvalResults, type HarnessConfig, type HarnessFactory, type RunEvalOptions } from './runner.ts';
-import { detectableEffect, mean, pairedComparison, taskRates, type PairedComparison } from './stats.ts';
+import { detectableEffect, holmAdjust, mean, pairedComparison, taskRates, type PairedComparison } from './stats.ts';
 
 export type ComponentRemoval = (cfg: HarnessConfig) => HarnessConfig;
 
@@ -41,6 +41,8 @@ export interface AblationRow {
   marginalEffect: number;
   ci: { lower: number; upper: number };
   signTestP: number;
+  /** Holm-adjusted across every row of the grid (equals signTestP for a single removal). */
+  adjustedSignTestP: number;
   /** Mean per-trial cost of base minus cost without the component (positive = component adds cost). */
   costDeltaUsd: number;
   verdict: 'helps' | 'hurts' | 'no detectable effect';
@@ -85,7 +87,6 @@ export function ablationFromResults(base: EvalResults, variants: Record<string, 
   const baseCost = mean(base.trials.map((t) => t.costUsd));
   const row = (component: string, r: EvalResults): AblationRow => {
     const cmp = pairedComparison(taskRates(r.trials, metric), baseRates, { seed: opts.seed });
-    const verdict = cmp.significant && cmp.meanDiff > 0 ? 'helps' : cmp.significant && cmp.meanDiff < 0 ? 'hurts' : 'no detectable effect';
     return {
       component,
       baseRate: cmp.meanCandidate,
@@ -93,8 +94,9 @@ export function ablationFromResults(base: EvalResults, variants: Record<string, 
       marginalEffect: cmp.meanDiff,
       ci: cmp.bootstrapCI,
       signTestP: cmp.signTestP,
+      adjustedSignTestP: cmp.signTestP,
       costDeltaUsd: baseCost - mean(r.trials.map((t) => t.costUsd)),
-      verdict,
+      verdict: 'no detectable effect',
       comparison: cmp,
     };
   };
@@ -103,6 +105,14 @@ export function ablationFromResults(base: EvalResults, variants: Record<string, 
     .map(([name, r]) => row(name, r))
     .sort((a, b) => b.marginalEffect - a.marginalEffect);
   const minimal = variants[MINIMAL] ? row(MINIMAL, variants[MINIMAL]) : undefined;
+  // A leave-one-out grid is many tests against one base; adjust so one lucky removal isn't reported as a finding.
+  const all = [...rows, ...(minimal ? [minimal] : [])];
+  holmAdjust(all.map((r) => r.signTestP)).forEach((p, i) => (all[i].adjustedSignTestP = p));
+  for (const r of all) {
+    const c = r.comparison;
+    const sig = c.n > 0 && (c.bootstrapCI.lower > 0 || c.bootstrapCI.upper < 0) && r.adjustedSignTestP < 0.05;
+    r.verdict = sig && c.meanDiff > 0 ? 'helps' : sig && c.meanDiff < 0 ? 'hurts' : 'no detectable effect';
+  }
   const report: AblationReport = {
     suite: base.suite,
     metric,
@@ -132,12 +142,12 @@ export function renderAblationMarkdown(report: AblationReport, title?: string): 
   const all = [...report.rows, ...(report.minimal ? [report.minimal] : [])];
   out.push(
     mdTable(
-      ['Component removed', 'Without', 'Marginal effect (95% CI)', 'Sign test p', 'W/L/T', 'Cost Δ per trial', 'Verdict'],
+      ['Component removed', 'Without', 'Marginal effect (95% CI)', all.length > 1 ? 'Sign test p (Holm)' : 'Sign test p', 'W/L/T', 'Cost Δ per trial', 'Verdict'],
       all.map((r) => [
         r.component === MINIMAL ? `**${MINIMAL}**` : `\`${r.component}\``,
         pc(r.withoutRate),
         `${pp(r.marginalEffect)} (${pp(r.ci.lower)} to ${pp(r.ci.upper)})`,
-        Number.isFinite(r.signTestP) ? r.signTestP.toFixed(3) : '—',
+        Number.isFinite(r.signTestP) ? `${r.signTestP.toFixed(3)}${all.length > 1 ? ` (${r.adjustedSignTestP.toFixed(3)})` : ''}` : '—',
         `${r.comparison.wins}/${r.comparison.losses}/${r.comparison.ties}`,
         `${r.costDeltaUsd >= 0 ? '+' : '−'}${fmtUsd(Math.abs(r.costDeltaUsd))}`,
         r.verdict === 'no detectable effect' && r.costDeltaUsd > 0 ? 'no detectable effect (candidate for removal)' : r.verdict,

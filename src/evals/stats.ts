@@ -21,6 +21,9 @@
  *                      efficient because per-task outcomes correlate (0.3–0.7).
  *  - Power            = n ≈ ((z₁₋α/₂ + z₁₋β)·σ_d/Δ)²; σ_d=0.25, α=0.05, 80% power gives
  *                      ≈49 tasks for Δ=10pp, ≈196 for 5pp, ≈544 for 3pp.
+ *  - Several candidates vs one baseline: Holm–Bonferroni step-down adjustment of the
+ *                      sign-test p-values (controls the family-wise error rate without
+ *                      Bonferroni's loss of power; Holm 1979).
  *  - Cluster-robust SE for a mean over units grouped by task family (clustered SEs can
  *                      be >3× naive ones).
  * Infra errors are excluded from success denominators by default and reported
@@ -321,6 +324,24 @@ export function pairedComparison(baseline: Readonly<Record<string, number>>, can
     significant: n > 0 && (boot.lower > 0 || boot.upper < 0) && signTest(wins, losses) < alpha,
     perTask,
   };
+}
+
+/**
+ * Holm–Bonferroni adjusted p-values, in input order. Sort ascending, multiply the i-th
+ * smallest (0-based) by (m − i), enforce monotonicity, cap at 1. Comparing m variants
+ * against one baseline at α each gives up to an m·α chance of at least one false "win";
+ * comparing adjusted p-values to α keeps that family-wise rate at α.
+ */
+export function holmAdjust(pValues: readonly number[]): number[] {
+  const m = pValues.length;
+  const order = pValues.map((p, i) => ({ p, i })).sort((a, b) => a.p - b.p);
+  const out = new Array<number>(m);
+  let running = 0;
+  order.forEach(({ p, i }, rank) => {
+    running = Math.max(running, Math.min(1, (m - rank) * p));
+    out[i] = running;
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------

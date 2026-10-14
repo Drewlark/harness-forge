@@ -57,6 +57,7 @@ export {
   summarizeTrials,
   taskRates,
   trialsForPrecision,
+  holmAdjust,
   UNFINISHED_STATUSES,
   variance,
   type BootstrapOptions,

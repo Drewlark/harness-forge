@@ -10,6 +10,7 @@ import {
   classifyTrajectory,
   compareHarnesses,
   composeRemovals,
+  holmAdjust,
   defineSuite,
   llmClassifyFailures,
   MINIMAL,
@@ -65,12 +66,15 @@ test('compareHarnesses detects a synthetic improvement with paired statistics', 
   assert.ok(Math.abs(cmp.signTestP - 2 / 64) < 1e-12);
   assert.equal(cmp.significant, true);
   assert.ok(cmp.bootstrapCI.lower > 0);
+  // Two candidates share the baseline: Holm doubles the smaller p, so the family-wise verdict is "not significant".
+  assert.ok(Math.abs(strong.adjustedSignTestP! - 4 / 64) < 1e-12);
+  assert.equal(strong.significant, false);
   // Opus costs more for the same success → dominated.
   assert.equal(report.rows.find((r) => r.name === 'strongPricey')!.pareto, false);
   assert.equal(strong.pareto, true);
   assert.match(report.markdown, /^# Harness comparison: tokens/);
   assert.match(report.markdown, /\| `strong` \| 83\.3% \(/);
-  assert.match(report.markdown, /\+50\.0pp \(.*\) \* \| 0\.031 \| 6\/0\/6 \|/);
+  assert.match(report.markdown, /\+50\.0pp \([^)]*\) \| 0\.031 \(Holm 0\.063\) \| 6\/0\/6 \|/);
   assert.match(report.markdown, /## Per-task results/);
   assert.match(report.markdown, /\| task-05 \| 0\.0% \| 0\.0% \| 0\.0% \|/);
   assert.match(renderEvalSummary(report.variants.strong), /pass@1 \(95% CI\) \| 83\.3%/);
@@ -109,7 +113,7 @@ test('runAblation measures each component’s marginal effect with CIs', async (
   assert.equal(report.minimal?.marginalEffect, 1);
   assert.ok(report.minDetectableEffect > 0.1, 'a 12-task suite only detects large effects');
   assert.match(report.markdown, /^# Ablation: tokens/);
-  assert.match(report.markdown, /\| `hint` \| 0\.0% \| \+100\.0pp \(\+100\.0pp to \+100\.0pp\) \| 0\.000 \| 12\/0\/0 \|/);
+  assert.match(report.markdown, /\| `hint` \| 0\.0% \| \+100\.0pp \(\+100\.0pp to \+100\.0pp\) \| 0\.000 \(0\.001\) \| 12\/0\/0 \|/);
   assert.match(report.markdown, /\| `style` \| 100\.0% \| \+0\.0pp/);
 });
 
@@ -287,4 +291,22 @@ test('unfinished trials are reported separately and fail under requireFinished',
   assert.equal(strict.trials[0].graders[0].pass, true);
   assert.equal(strict.summary.unfinishedPassed, 0);
   assert.match(renderEvalSummary(strict), /Unfinished \(passed anyway\) \| 1 \(0\)/);
+});
+
+test('Holm adjustment and the power line in comparison reports', async () => {
+  assert.deepEqual(holmAdjust([0.01, 0.04, 0.03]).map((p) => +p.toFixed(4)), [0.03, 0.06, 0.06]);
+  assert.deepEqual(holmAdjust([0.5]), [0.5]);
+  assert.deepEqual(holmAdjust([0.6, 0.6]), [1, 1]);
+  const report = await compareHarnesses({
+    suite,
+    trials: 1,
+    variants: { base: harness((i) => i < 3), a: harness(() => true), b: harness((i) => i < 3) },
+  });
+  const a = report.rows.find((r) => r.name === 'a')!;
+  const b = report.rows.find((r) => r.name === 'b')!;
+  assert.ok(a.adjustedSignTestP !== undefined && a.adjustedSignTestP >= a.vsBaseline!.signTestP);
+  assert.equal(a.significant, true);
+  assert.equal(b.significant, false);
+  assert.match(report.markdown, /\(Holm [\d.<]+\)/);
+  assert.match(report.markdown, /Power: with 12 paired tasks, a difference smaller than about 20pp/);
 });
