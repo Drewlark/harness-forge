@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- `retry()` middleware now honours `retry-after-ms` / `retry-after` (seconds or HTTP date) on SDK errors, whose `headers` is a fetch `Headers` object; the server delay is capped by `maxDelayMs`.
+- Anthropic provider: `reasoning.display: 'updates'` now sends the `thinking-display-updates-2026-08-18` beta (and so uses the beta endpoint); without it the API rejects the value.
+- Anthropic capabilities: added Claude Haiku 5.5 (1M / 128K, no sampling parameters) and Sonnet 5.5 / Haiku 5.5 mid-conversation system messages; Opus 4.5, Sonnet 4.5 and older 4.x models no longer inherit 1M / 128K limits. `output_config.effort` is only sent to models that accept it (not Sonnet 4.5, Haiku 4.5, Opus 4.1 / 4.0 or unknown ids).
+- Anthropic `nativeSystemMessages` now renders `meta.kind: 'reminder'` user messages as `role: 'system'`, as documented, and only where the API allows mid-conversation system messages (directly after a user message, last or followed by an assistant turn); system messages placed elsewhere fall back to `<system-reminder>` text.
+- Anthropic `countTokens` no longer sends beta-only body fields without their betas: it uses the beta endpoint when betas are needed and drops `fallbacks`.
+- OpenAI-compatible provider: a reasoning-only assistant turn is sent with `content: ''` instead of an invalid `content: null` without `tool_calls`.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

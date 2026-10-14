@@ -91,7 +91,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
             const c = p as Extract<ContentPart, { type: 'tool_call' }>;
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
-        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+        // content may be null only alongside tool_calls (e.g. a reasoning-only turn has neither).
+        messages.push({ role: 'assistant', content: text || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
         continue;
       }
       if (m.role === 'system') {

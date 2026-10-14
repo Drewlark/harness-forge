@@ -176,6 +176,8 @@ export interface ModelCapabilities {
   midConversationSystem?: boolean;
   promptCaching?: boolean;
   reasoning?: boolean;
+  /** Accepts `output_config.effort` (Anthropic). */
+  effort?: boolean;
   vision?: boolean;
 }
 

@@ -10,6 +10,27 @@ function statusOf(e: unknown): number | undefined {
   return err?.status ?? err?.statusCode ?? err?.response?.status;
 }
 
+/**
+ * Server-requested delay in ms from `retry-after-ms` / `retry-after` (seconds or HTTP date).
+ * SDK errors expose a fetch `Headers` object; plain records are accepted too.
+ */
+export function retryAfterMs(e: unknown): number | undefined {
+  const h = (e as { headers?: unknown })?.headers as { get?: (k: string) => string | null } & Record<string, unknown> | undefined;
+  if (!h) return undefined;
+  const get = (k: string): string | undefined => {
+    const v = typeof h.get === 'function' ? h.get(k) : h[k];
+    return v == null ? undefined : String(v);
+  };
+  const ms = Number(get('retry-after-ms'));
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const ra = get('retry-after');
+  if (ra === undefined || ra.trim() === '') return undefined;
+  const secs = Number(ra);
+  if (Number.isFinite(secs)) return secs > 0 ? secs * 1000 : undefined;
+  const at = Date.parse(ra);
+  return Number.isFinite(at) && at > Date.now() ? at - Date.now() : undefined;
+}
+
 export function isRetryable(e: unknown): boolean {
   const s = statusOf(e);
   if (s === undefined) {
@@ -35,8 +56,8 @@ export function retry(opts: { maxAttempts?: number; baseDelayMs?: number; maxDel
       } catch (e) {
         attempt++;
         if (req.signal?.aborted || attempt >= maxAttempts || !isRetryable(e)) throw e;
-        const retryAfter = Number((e as { headers?: Record<string, string> })?.headers?.['retry-after']);
-        const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : Math.min(cap, base * 2 ** (attempt - 1)) * (0.5 + Math.random() / 2);
+        const serverDelay = retryAfterMs(e);
+        const delay = serverDelay !== undefined ? Math.min(cap, serverDelay) : Math.min(cap, base * 2 ** (attempt - 1)) * (0.5 + Math.random() / 2);
         opts.onRetry?.(e, attempt, delay);
         await sleep(delay, req.signal);
       }
