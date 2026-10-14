@@ -91,7 +91,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
             const c = p as Extract<ContentPart, { type: 'tool_call' }>;
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
-        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+        // null content is only valid alongside tool calls; a reasoning-only turn (thinking parts are not
+        // replayed here) would otherwise be rejected (Ollama: "invalid message content type: <nil>").
+        messages.push({ role: 'assistant', content: text || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
         continue;
       }
       if (m.role === 'system') {

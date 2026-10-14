@@ -155,3 +155,25 @@ test('middleware: retry on 529, no retry on 400, fallback, recorder, cache, rout
   const rr = await router((q) => (q.messages.length === 1 ? { provider: cheap, model: 'small' } : null))(req({ messages: [convo[0]] }), (q) => p.generate(q));
   assert.equal((rr.content[0] as any).text, 'cheap');
 });
+
+test('OpenAI-compatible toBody: a reasoning-only assistant turn is sent with empty content, not null', () => {
+  // Gemma via Ollama hit max_tokens while thinking; content: null with no tool_calls → 400 "invalid message content type: <nil>".
+  const body: any = new OpenAICompatibleProvider().toBody(
+    req({
+      model: 'gemma',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'go' }] },
+        { role: 'assistant', content: [{ type: 'thinking', text: 'long deliberation…' }] },
+        { role: 'user', content: [{ type: 'text', text: 'continue' }] },
+      ],
+    }),
+  );
+  const asst = body.messages.find((m: any) => m.role === 'assistant');
+  assert.equal(asst.content, '');
+  assert.equal(asst.tool_calls, undefined);
+  // With tool calls, null stays (the documented OpenAI shape).
+  const withCalls: any = new OpenAICompatibleProvider().toBody(
+    req({ model: 'gpt-5', messages: [{ role: 'user', content: [{ type: 'text', text: 'go' }] }, { role: 'assistant', content: [{ type: 'thinking', text: 'x' }, { type: 'tool_call', id: 'k', name: 'read', input: {} }] }] }),
+  );
+  assert.equal(withCalls.messages.find((m: any) => m.role === 'assistant').content, null);
+});

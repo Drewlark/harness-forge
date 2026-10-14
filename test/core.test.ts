@@ -179,3 +179,24 @@ test('max turns and structured output enforcement', async () => {
   const r2 = await runAgent({ provider: loop, model: 't', env: new MemoryEnvironment({ x: '1' }), tools: fsTools(), maxTurns: 3 }, 'q');
   assert.equal(r2.status, 'max_turns');
 });
+
+test('max_tokens with only reasoning gets an act-now nudge, not "continue where you left off"', async () => {
+  const env = new MemoryEnvironment();
+  const seen: string[] = [];
+  const provider = new ScriptedProvider([
+    () => ({ content: [{ type: 'thinking', text: 'deliberating…' }], stopReason: 'max_tokens', usage: { inputTokens: 1, outputTokens: 1 } }) as any,
+    (r) => {
+      seen.push(JSON.stringify(r.messages.at(-1)));
+      return { text: 'partial answ', stopReason: 'max_tokens' };
+    },
+    (r) => {
+      seen.push(JSON.stringify(r.messages.at(-1)));
+      return { text: 'er' };
+    },
+  ]);
+  const result = await runAgent({ provider, model: 't', env, tools: fsTools() }, 'go');
+  assert.equal(result.status, 'completed');
+  assert.match(seen[0], /used the whole output limit on reasoning/);
+  assert.doesNotMatch(seen[0], /Continue exactly where you left off/);
+  assert.match(seen[1], /Continue exactly where you left off/, 'visible partial text still gets the plain continuation');
+});
