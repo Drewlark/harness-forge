@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Fixed
 - `recommendHarness` no longer picks the read-only `research-report` or `doc-writer` blueprints for tasks that ask for code changes but also contain research verbs such as "analyze", "understand", "explain" or "compare". An explicit `readOnly` hint still forces a read-only blueprint and now warns when the task wanted changes.
+- Outer loop: only harness verification marks a task done. Ticks the agent writes into the plan during an episode are reverted, and a task that fails verification is reset to todo, so the loop no longer reports `complete` for tasks that never passed.
+- `markdownTaskSource` updates the line a task was read from, so a re-added task with the same title as a done one (e.g. a repeated `Fix: …`) can be completed instead of looping until `maxEpisodes`. `featureListTaskSource` now handles `update(task, 'todo')`.
+- Outer loop integrity rollback no longer destroys uncommitted work that existed before the loop started: such changes are committed as a baseline checkpoint first, and the loop refuses to start on a dirty tree when rollback is enabled without commits. Git checkpointing is disabled (with an `outer-loop.git-disabled` event) when the workspace is a subdirectory of a larger repository, since `git add -A` and `reset --hard` would act on the whole parent repo.
+- `gitCheckpoints({ branch })` no longer resets an existing checkpoint branch (`checkout -B`); it continues on top of the branch's earlier checkpoints.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

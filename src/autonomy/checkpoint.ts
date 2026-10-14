@@ -37,6 +37,18 @@ export async function isGitRepo(env: Environment): Promise<boolean> {
   return !!r && r.exitCode === 0 && r.stdout.trim() === 'true';
 }
 
+/** True when the environment's cwd is the repository's top level (not a subdirectory of a larger repo). */
+export async function isGitRoot(env: Environment): Promise<boolean> {
+  const r = await env.exec('git rev-parse --show-prefix', { timeoutMs: 15_000 }).catch(() => null);
+  return !!r && r.exitCode === 0 && r.stdout.trim() === '';
+}
+
+/** Uncommitted changes, including untracked (non-ignored) files. */
+export async function gitIsDirty(env: Environment): Promise<boolean> {
+  const r = await env.exec('git status --porcelain', { timeoutMs: 30_000 }).catch(() => null);
+  return !!r && r.exitCode === 0 && r.stdout.trim() !== '';
+}
+
 export async function gitCommitAll(env: Environment, message: string, author?: { name: string; email: string }): Promise<string | null> {
   const a = author ?? { name: 'harness-forge', email: 'harness@localhost' };
   const cmd = `git add -A && (git diff --cached --quiet || git -c user.name=${q(a.name)} -c user.email=${q(a.email)} commit -q --no-verify -m ${q(message)}) && git rev-parse HEAD`;
@@ -81,7 +93,13 @@ export function gitCheckpoints(opts: GitCheckpointOptions = {}): HarnessPlugin {
       const add = opts.exclude.filter((e) => !prev.includes(e));
       if (add.length) await env.writeFile('.git/info/exclude', `${prev}\n${add.join('\n')}\n`);
     }
-    if (opts.branch) await env.exec(`git checkout -q -B ${q(opts.branch)}`, { timeoutMs: 30_000 });
+    // Create the checkpoint branch if missing. If it exists, point HEAD at it without touching the
+    // working tree (like `checkout -B`), but keep its earlier checkpoints: the next commit snapshots
+    // the current tree on top of the branch tip instead of resetting the branch.
+    if (opts.branch) {
+      const ref = q(`refs/heads/${opts.branch}`);
+      await env.exec(`if git rev-parse -q --verify ${ref} >/dev/null; then git symbolic-ref HEAD ${ref}; else git checkout -q -b ${q(opts.branch)}; fi`, { timeoutMs: 30_000 });
+    }
     return (ready = true);
   };
 
