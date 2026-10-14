@@ -10,6 +10,9 @@ All notable changes to this project are recorded here. The format follows [Keep 
 - `markdownTaskSource` updates the line a task was read from, so a re-added task with the same title as a done one (e.g. a repeated `Fix: …`) can be completed instead of looping until `maxEpisodes`. `featureListTaskSource` now handles `update(task, 'todo')`.
 - Outer loop integrity rollback no longer destroys uncommitted work that existed before the loop started: such changes are committed as a baseline checkpoint first, and the loop refuses to start on a dirty tree when rollback is enabled without commits. Git checkpointing is disabled (with an `outer-loop.git-disabled` event) when the workspace is a subdirectory of a larger repository, since `git add -A` and `reset --hard` would act on the whole parent repo.
 - `gitCheckpoints({ branch })` no longer resets an existing checkpoint branch (`checkout -B`); it continues on top of the branch's earlier checkpoints.
+- `harborTestGrader` deletes the tests and logs directories before writing hidden tests, so files the agent planted there (a `reward.txt`, a `conftest.py`) cannot decide the result.
+- Grader timeouts now abort the grader: `runGraders` passes a per-grader `signal` that fires on timeout (and on eval abort), so command graders are killed instead of running on after the trial and its cleanup.
+- `parseSimpleToml` parses arrays that span multiple lines.
 
 ### Added
 - README section listing the blueprints split into code-changing and read-only groups, with the recommender's precedence rule.

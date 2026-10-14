@@ -214,7 +214,7 @@ export async function runTrial(task: EvalTask, trial: number, opts: RunEvalOptio
     const durationMs = Date.now() - started;
 
     const gStart = Date.now();
-    const graded = await runGraders(task.graders, { env: agentEnv, finalText: result.finalText, task, trial, result, events }, { timeoutMs: opts.graderTimeoutMs });
+    const graded = await runGraders(task.graders, { env: agentEnv, finalText: result.finalText, task, trial, result, events, signal: opts.signal }, { timeoutMs: opts.graderTimeoutMs });
     const { pass, score } = combineGrades(graded, result);
     const u = result.usage ?? emptyTotals();
     return {
