@@ -144,6 +144,15 @@ test('budgetGovernor warns, wraps up, then stops with budget_exceeded (shared po
   assert.ok(pool.turns >= 5);
 });
 
+test('BudgetPool maxOutputTokens counts generated tokens only', () => {
+  const pool = new BudgetPool({ maxOutputTokens: 100 });
+  pool.recordModel({ inputTokens: 5000, outputTokens: 60 }, 0);
+  assert.ok(!pool.exhausted(), 'a long context alone must not spend an output budget');
+  pool.recordModel({ inputTokens: 5000, outputTokens: 40 }, 0);
+  assert.ok(pool.exhausted());
+  assert.equal(pool.worst()!.dimension, 'outputTokens');
+});
+
 test('autoContinue blocks hand-back questions', async () => {
   assert.ok(looksLikeHandBack('I fixed the bug. Would you like me to also add tests?'));
   assert.ok(!looksLikeHandBack('All tests pass. The fix handles empty input.'));
