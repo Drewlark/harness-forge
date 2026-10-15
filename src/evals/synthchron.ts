@@ -58,6 +58,9 @@ export interface SynthchronScore {
   topology?: { rf_rooted: number; rf_rooted_max: number; similarity: number; unrooted_similarity: number; exact: boolean };
   clades?: { precision: number; recall: number; f1: number; correct: string[]; missed: string[]; spurious: string[] };
   chronology?: { kendall_tau_b: number | null; timing_concordance: number | null; timing_pairs: number };
+  leaf_set_ok?: boolean;
+  leaves_expected?: string[];
+  leaves_given?: string[];
 }
 
 function run(cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -141,15 +144,24 @@ export function synthchronGrader(opts: { packageDir: string; instancePath: strin
         if (!sc.valid || !sc.topology) return fail(`invalid answer: ${sc.error ?? 'unscoreable'}`, sc);
         const t = sc.topology;
         const c = sc.clades;
-        const pass = t.similarity >= passAt - 1e-9;
+        // synthchron scores a tree with missing or extra leaves on the shared leaf set and flags it.
+        // Taken at face value that is a reward hack: drop the hard-to-place language and the rest
+        // can be "exact". So a leaf-set mismatch never passes, and the score is scaled by coverage.
+        const expected = sc.leaves_expected ?? [];
+        const given = new Set(sc.leaves_given ?? []);
+        const leavesOk = sc.leaf_set_ok !== false;
+        const coverage = leavesOk || !expected.length ? 1 : expected.filter((l) => given.has(l)).length / (expected.length + [...given].filter((l) => !expected.includes(l)).length);
+        const score = t.similarity * coverage;
+        const pass = leavesOk && t.similarity >= passAt - 1e-9;
         const feedback = [
-          `topology ${t.similarity.toFixed(2)} (rooted RF ${t.rf_rooted}/${t.rf_rooted_max}${t.exact ? ', exact' : ''})`,
+          leavesOk ? '' : `leaf set mismatch: expected ${expected.join(',')}, got ${[...given].join(',')} (score scaled by coverage ${coverage.toFixed(2)})`,
+          `topology ${t.similarity.toFixed(2)} (rooted RF ${t.rf_rooted}/${t.rf_rooted_max}${t.exact ? ', exact' : ''}${leavesOk ? '' : ', on the shared leaves'})`,
           c ? `clade F1 ${c.f1.toFixed(2)}${c.missed.length ? `; missed ${c.missed.join(' ')}` : ''}${c.spurious.length ? `; spurious ${c.spurious.join(' ')}` : ''}` : '',
           sc.error ? `note: ${sc.error}` : '',
         ]
           .filter(Boolean)
           .join('; ');
-        return { name, pass, score: t.similarity, feedback, details: sc, durationMs: Date.now() - t0 };
+        return { name, pass, score, feedback, details: sc, durationMs: Date.now() - t0 };
       } finally {
         await rm(dir, { recursive: true, force: true }).catch(() => {});
       }

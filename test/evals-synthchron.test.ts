@@ -25,8 +25,10 @@ if args[0] == "generate":
 elif args[0] == "score":
     inst = json.load(open(args[1]))
     ans = json.load(open(opt("--answer")))
-    exact = ans.get("tree") == inst["truth"]["tree"]["newick"]
-    print(json.dumps({"valid": True, "error": None,
+    exact = ans.get("tree") in (inst["truth"]["tree"]["newick"], "(A,B);")
+    dropped = ans.get("tree") == "(A,B);"
+    print(json.dumps({"valid": True, "error": "leaf set mismatch" if dropped else None,
+        "leaf_set_ok": not dropped, "leaves_expected": ["A", "B", "C"], "leaves_given": ["A", "B"] if dropped else ["A", "B", "C"],
         "topology": {"rf_rooted": 0 if exact else 2, "rf_rooted_max": 4, "similarity": 1.0 if exact else 0.5, "unrooted_similarity": 1.0, "exact": exact},
         "clades": {"precision": 1, "recall": 1 if exact else 0.5, "f1": 1 if exact else 0.67, "correct": ["A+B"] if exact else [], "missed": [] if exact else ["A+B"], "spurious": [] if exact else ["B+C"]}}))
 `;
@@ -80,6 +82,11 @@ test('synthchronGrader: exact tree passes, a wrong tree scores partial credit, a
     assert.match(wrong.feedback, /missed A\+B; spurious B\+C/);
     const loose = await (await synthchronSuite({ packageDir: pkg, seeds: [1], passAt: 0.5 })).tasks[0].graders[0].verify(ctx(new MemoryEnvironment({ 'answer.json': '{"tree": "(A,(B,C));"}' })));
     assert.equal(loose.pass, true, 'passAt lowers the bar to partial topology');
+    // Dropping a language must not pass even when the remaining tree is "exact" on the shared leaves.
+    const dropped = await g.verify(ctx(new MemoryEnvironment({ 'answer.json': '{"tree": "(A,B);"}' })));
+    assert.equal(dropped.pass, false);
+    assert.ok(Math.abs(dropped.score! - 2 / 3) < 1e-9, `score ${dropped.score}`);
+    assert.match(dropped.feedback, /leaf set mismatch: expected A,B,C, got A,B/);
     const none = await g.verify(ctx(new MemoryEnvironment({})));
     assert.equal(none.pass, false);
     assert.match(none.feedback, /answer\.json was not written/);
@@ -119,6 +126,9 @@ test('synthchronSuite against the real generator: no truth leaks, a polytomy is 
     assert.ok(flat.score! < 1);
     const exact = await t.graders[0].verify(ctx(new MemoryEnvironment({ 'answer.json': JSON.stringify({ tree: truthNewick, split_order: inst.truth.chronology_answer }) })));
     assert.equal(exact.pass, true, exact.feedback);
+    // The real scorer restricts to shared leaves; the grader must still fail a dropped language.
+    const pruned = await t.graders[0].verify(ctx(new MemoryEnvironment({ 'answer.json': JSON.stringify({ tree: `(${tips[0]},${tips[1]});` }) })));
+    assert.equal(pruned.pass, false, pruned.feedback);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
