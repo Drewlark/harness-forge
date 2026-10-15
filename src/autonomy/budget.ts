@@ -11,6 +11,7 @@ import type { HarnessPlugin, SessionHandle, Usage } from '../core/types.ts';
 export interface BudgetLimits {
   maxCostUsd?: number;
   maxTokens?: number; // input+output (including cache) across calls
+  maxOutputTokens?: number; // generated tokens only: a compute budget that, unlike wall-clock, doesn't depend on decode speed
   maxTurns?: number;
   maxToolCalls?: number;
   maxWallClockMs?: number;
@@ -21,6 +22,7 @@ export class BudgetPool {
   readonly startedAt = Date.now();
   costUsd = 0;
   tokens = 0;
+  outputTokens = 0;
   turns = 0;
   toolCalls = 0;
 
@@ -31,6 +33,7 @@ export class BudgetPool {
   recordModel(u: Usage, costUsd: number): void {
     this.costUsd += costUsd;
     this.tokens += u.inputTokens + u.outputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+    this.outputTokens += u.outputTokens;
     this.turns += 1;
   }
 
@@ -46,6 +49,7 @@ export class BudgetPool {
     };
     add('costUsd', this.costUsd, this.limits.maxCostUsd);
     add('tokens', this.tokens, this.limits.maxTokens);
+    add('outputTokens', this.outputTokens, this.limits.maxOutputTokens);
     add('turns', this.turns, this.limits.maxTurns);
     add('toolCalls', this.toolCalls, this.limits.maxToolCalls);
     add('wallClockMs', Date.now() - this.startedAt, this.limits.maxWallClockMs);
