@@ -50,12 +50,20 @@ const oneShot = a.prompt !== undefined;
 const mode = (a.mode ?? (oneShot ? 'acceptEdits' : 'default')) as PermissionMode;
 const cwd = path.resolve(a.cwd!);
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-// One queue for every line read (prompts and approvals): rl.question() drops lines that arrive while
-// no question is pending, which loses input when it's piped or typed ahead during a long run.
+// Every line goes through here (rl.question() drops lines that arrive while no question is pending).
+// Typed while the agent works, a line is a message to it, delivered at its next turn (session.steer),
+// so it can never be taken as the answer to a later approval prompt. Piped input is read in order.
 const lines: string[] = [];
 const waiting: Array<(l: string | null) => void> = [];
 let stdinClosed = false;
-rl.on('line', (l) => (waiting.length ? waiting.shift()!(l) : lines.push(l)));
+let running = false;
+rl.on('line', (l) => {
+  if (waiting.length) waiting.shift()!(l);
+  else if (running && process.stdin.isTTY && l.trim()) {
+    session.steer(l.trim());
+    console.error(`  ↳ queued for the agent's next turn: ${l.trim()}`);
+  } else lines.push(l);
+});
 rl.on('close', () => {
   stdinClosed = true;
   for (const w of waiting.splice(0)) w(null);
@@ -73,7 +81,14 @@ const approve: PermissionResolver = async (call, reason) => {
   const key = `${call.name}:${JSON.stringify(call.input)}`;
   if (always.has(key)) return { decision: 'allow' };
   const shown = describeCall(call.name, call.input as Record<string, unknown>);
-  const ans = ((await ask(`\n? allow ${call.name}: ${shown}\n  (${reason}) [y/N/a] `)) ?? '').trim().toLowerCase();
+  let ans = '';
+  for (let prompt = `\n? allow ${call.name}: ${shown}\n  (${reason}) [y/N/a] `; ; prompt = '  please answer y, n or a (Enter = n): ') {
+    const got = await ask(prompt);
+    ans = (got ?? 'n').trim().toLowerCase();
+    if (['', 'y', 'yes', 'n', 'no', 'a', 'always'].includes(ans)) break;
+  }
+  if (ans === 'always') ans = 'a';
+  if (ans === 'yes') ans = 'y';
   if (ans === 'a') always.add(key);
   return ans === 'y' || ans === 'a' ? { decision: 'allow' } : { decision: 'deny', reason: "the user declined this action. Don't retry it or a variant of it; ask the user what they want instead." };
 };
@@ -120,7 +135,6 @@ let { session, journal } = newSession();
 console.error(`forge-code · ${a.model}${a['base-url'] ? ` @ ${a['base-url']}` : ''} · ${cwd}\n  ${wired.join(' · ')}\n  journal ${path.relative(cwd, journal)}`);
 for (const w of warnings) console.error(`  warning: ${w}`);
 
-let running = false;
 process.on('SIGINT', () => {
   if (running) {
     session.abort('interrupted by user');
