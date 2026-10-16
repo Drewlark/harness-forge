@@ -125,6 +125,9 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
     wired.push(`sandbox:${best.kind}`);
   }
   env ??= new LocalEnvironment({ cwd });
+  // The sandbox's own account of what is allowed (writable paths, $TMPDIR, no network), so the agent
+  // doesn't spend turns discovering it by failing.
+  const envNote = o.sandbox && 'describe' in env && typeof env.describe === 'function' ? `Environment:\n${(env as { describe(): string }).describe()}` : '';
 
   // Existing files change through edit/multi_edit (reviewable diffs); write is for new or small files.
   const tools: Tool[] = [...fsTools({ maxOverwriteLines: 60 }), ...searchTools(), bashTool(), ...backgroundShellTools()];
@@ -207,7 +210,7 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
     name: 'forge-code',
     provider,
     model: o.model,
-    system: o.appendSystem ? `${SYSTEM}\n\n${o.appendSystem}` : SYSTEM,
+    system: [SYSTEM, envNote, o.appendSystem].filter(Boolean).join('\n\n'),
     env,
     tools,
     plugins,
