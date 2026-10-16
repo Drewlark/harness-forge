@@ -16,7 +16,7 @@ import { stopGate } from '../src/autonomy/stop-gate.ts';
 import { goalTracker, similar } from '../src/autonomy/goal.ts';
 import { stuckDetector } from '../src/autonomy/stuck.ts';
 import { budgetGovernor, BudgetPool } from '../src/autonomy/budget.ts';
-import { autoContinue, looksLikeHandBack } from '../src/autonomy/nudge.ts';
+import { autoContinue, emptyTurnGuard, looksLikeHandBack } from '../src/autonomy/nudge.ts';
 import { protectedPaths, killSwitch, steerFile, shellWriteTargets, diffIntegrityVerifier } from '../src/autonomy/integrity.ts';
 import { denyAndContinue, modelApprover } from '../src/autonomy/human.ts';
 import { jsonlJournal, loadJournal, resumeInput } from '../src/autonomy/journal.ts';
@@ -835,4 +835,13 @@ test('protectedPaths: shell writes via &>, N>, quotes, multi-operand, dd and ext
   for (const c of ['grep -r x tests', 'echo x > dist/out.txt', 'tar tzf p.tgz', 'tar czf o.tgz -C tests .', 'sed -n 5p tests/a.test.ts', 'pip install -r tests/req.txt']) assert.equal(await denied(c), false, c);
   assert.deepEqual(shellWriteTargets('mv a b; echo hi'), ['a', 'b']);
   assert.deepEqual(shellWriteTargets('make 2>&1 | tee log'), ['log']);
+});
+
+test('emptyTurnGuard: minChars, and a new prompt in the same session gets a fresh allowance', async () => {
+  const provider = new ScriptedProvider([{ text: '' }, { text: '3' }, { text: '' }, { text: '4' }]);
+  const session = new Session({ provider, model: 't', env: new MemoryEnvironment(), plugins: [emptyTurnGuard({ minChars: 1, maxNudges: 1 })] });
+  const r1 = await session.run('how many?');
+  assert.equal(r1.finalText, '3', 'a one-character answer is an answer');
+  const r2 = await session.run('and now?');
+  assert.equal(r2.finalText, '4', 'the follow-up was nudged too, though maxNudges is 1');
 });
