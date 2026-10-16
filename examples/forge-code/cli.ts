@@ -72,11 +72,27 @@ const always = new Set<string>();
 const approve: PermissionResolver = async (call, reason) => {
   const key = `${call.name}:${JSON.stringify(call.input)}`;
   if (always.has(key)) return { decision: 'allow' };
-  const shown = call.name === 'bash' ? String((call.input as { command?: string }).command) : JSON.stringify(call.input).slice(0, 300);
+  const shown = describeCall(call.name, call.input as Record<string, unknown>);
   const ans = ((await ask(`\n? allow ${call.name}: ${shown}\n  (${reason}) [y/N/a] `)) ?? '').trim().toLowerCase();
   if (ans === 'a') always.add(key);
-  return ans === 'y' || ans === 'a' ? { decision: 'allow' } : { decision: 'deny', reason: 'the user declined this action' };
+  return ans === 'y' || ans === 'a' ? { decision: 'allow' } : { decision: 'deny', reason: "the user declined this action. Don't retry it or a variant of it; ask the user what they want instead." };
 };
+
+/** One readable line (or a short diff) for an approval prompt, instead of the raw JSON input. */
+function describeCall(name: string, input: Record<string, unknown>): string {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const lines = (t: string) => t.split('\n').length;
+  const clip = (t: string, n = 6) => {
+    const ls = t.split('\n');
+    return ls.slice(0, n).join('\n') + (ls.length > n ? `\n… (${ls.length - n} more lines)` : '');
+  };
+  if (name === 'bash') return str(input.command);
+  if (name === 'write') return `${str(input.path)} (${lines(str(input.content))} lines)\n${clip(str(input.content)).replace(/^/gm, '    ')}`;
+  if (name === 'edit') return `${str(input.path)}\n${clip(str(input.old_string)).replace(/^/gm, '  - ')}\n${clip(str(input.new_string)).replace(/^/gm, '  + ')}`;
+  if (name === 'multi_edit') return `${str(input.path)} (${Array.isArray(input.edits) ? input.edits.length : 0} edits)`;
+  const json = JSON.stringify(input);
+  return json.length > 300 ? json.slice(0, 300) + '…' : json;
+}
 
 const { config, wired, warnings } = await forgeCode({
   cwd,
