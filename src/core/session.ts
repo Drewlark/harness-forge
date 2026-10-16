@@ -288,6 +288,9 @@ export class Session implements SessionHandle {
     let output: unknown;
     let error: RunResult['error'];
 
+    // An interrupted run (abort() from a UI, e.g. Ctrl-C) doesn't end the session: a follow-up run gets a
+    // fresh controller. A caller's own config.signal stays final.
+    if (this.abortController.signal.aborted && !cfg.signal?.aborted) this.abortController = new AbortController();
     const inputs: Message[] = typeof input === 'string' ? [{ role: 'user', content: [{ type: 'text', text: input }], meta: { kind: 'prompt' } }] : [...input];
     // Message[] input without a prompt: the first plain-text user message is the task (kept across epochs).
     if (!inputs.some((m) => m.meta?.kind === 'prompt')) {

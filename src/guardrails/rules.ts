@@ -223,6 +223,21 @@ function commandPattern(spec: string): RegExp {
   return new RegExp('^' + p.split('*').map(escapeRe).join('.*') + tail + '$', 's');
 }
 
+/**
+ * Subcommand text is the parsed command (quotes removed), so a rule written with quotes,
+ * Bash(git commit -m "wip"), is also matched in that parsed form.
+ */
+function shellSpecMatches(spec: string, text: string): boolean {
+  return commandPattern(spec).test(text) || (/["']/.test(spec) && (parsedCommandPattern(spec)?.test(text) ?? false));
+}
+
+/** commandPattern of a quoted specifier in the parsed form subcommand text uses; null if it isn't one simple command. */
+function parsedCommandPattern(spec: string): RegExp | null {
+  const a = analyzeShellCached(spec);
+  const cmds = a.subcommands.filter((s) => s.text !== '');
+  return !a.unparseable && cmds.length === 1 ? commandPattern(cmds[0].text) : null;
+}
+
 function nameMatches(ruleTool: string, callName: string, aliases: Record<string, string[]>): boolean {
   if (aliases[ruleTool]) return aliases[ruleTool].includes(callName) || callName === ruleTool;
   if (ruleTool.includes('*')) return globRe(ruleTool).test(callName);
@@ -247,9 +262,10 @@ function matchRule(rule: ParsedRule, f: Facts, ctx: RuleContext, mode: 'every' |
       const a = f.shell;
       if (!a) return false;
       const re = commandPattern(spec);
+      const hit = (t: string) => shellSpecMatches(spec, t);
       const cmds = a.subcommands.filter((s) => s.text !== '');
-      if (mode === 'every') return !a.unparseable && cmds.length > 0 && cmds.every((s) => re.test(s.text));
-      return cmds.some((s) => denyMatchTexts(s).some((t) => re.test(t))) || re.test(a.command.trim().replace(/\s+/g, ' '));
+      if (mode === 'every') return !a.unparseable && cmds.length > 0 && cmds.every((s) => hit(s.text));
+      return cmds.some((s) => denyMatchTexts(s).some(hit)) || re.test(a.command.trim().replace(/\s+/g, ' '));
     }
     case 'read':
     case 'edit': {
@@ -303,7 +319,7 @@ function allowCoverage(allow: ParsedRule[], f: Facts, ctx: RuleContext): ParsedR
     const cmds = f.shell.subcommands.filter((s) => s.text !== '');
     if (f.shell.unparseable || !cmds.length) return undefined;
     for (const c of cmds) {
-      const r = applicable.find((x) => x.kind === 'shell' && commandPattern(x.specifier!).test(c.text));
+      const r = applicable.find((x) => x.kind === 'shell' && shellSpecMatches(x.specifier!, c.text));
       if (!r) return undefined;
       used.add(r);
     }
@@ -402,7 +418,7 @@ export interface PermissionVerdict {
   forbidden: boolean;
   /** A specific rule/breaker fired (vs. the default decision). */
   explicit: boolean;
-  source: 'critical-path' | 'forbid' | 'deny' | 'plan-mode' | 'ask' | 'unparseable' | 'allow' | 'accept-edits' | 'read-only' | 'default';
+  source: 'critical-path' | 'forbid' | 'deny' | 'plan-mode' | 'ask' | 'unparseable' | 'allow' | 'accept-edits' | 'read-only' | 'harness-tool' | 'default';
   rule?: string;
   reason: string;
 }
@@ -449,6 +465,11 @@ export function createPermissionEngine(opts: PermissionEngineOptions = {}): Perm
       if (r) return { decision: 'deny', forbidden: false, explicit: true, source: 'deny', rule: r.source, reason: `${command} matches deny rule ${r.source}${why(r)}. Choose an approach that does not need this action.` };
 
       const readOnlyCall = f.shell ? f.shell.readOnly : call.tool?.annotations?.readOnly === true;
+      // Harness-internal tools (todo list, ask_human...) only change the agent's own working state: allowed in every mode.
+      if (planTools.has(call.name) && !f.shell) {
+        r = first(rules.ask, 'any');
+        if (!r) return { decision: 'allow', forbidden: false, explicit: false, source: 'harness-tool', reason: `${call.name} only changes the agent's own working state` };
+      }
       if (mode === 'plan' && !readOnlyCall && !planTools.has(call.name)) {
         return { decision: 'deny', forbidden: false, explicit: true, source: 'plan-mode', reason: `Plan mode: only read-only actions are allowed, so ${command} was not run. Finish investigating, then present your plan instead of making changes.` };
       }
