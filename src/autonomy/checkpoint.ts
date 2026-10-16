@@ -16,7 +16,7 @@ export interface GitCheckpointOptions {
   messagePrefix?: string;
   /** Initialize a repository if the workspace isn't one. Default false. */
   init?: boolean;
-  /** Paths excluded from checkpoints (added to .git/info/exclude). */
+  /** Paths excluded from checkpoints (added to .git/info/exclude). `.harness/` is always excluded. */
   exclude?: string[];
   /** Use a dedicated branch for checkpoints. */
   branch?: string;
@@ -97,9 +97,11 @@ export function gitCheckpoints(opts: GitCheckpointOptions = {}): HarnessPlugin {
       session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'checkpoint.disabled', data: { reason: 'workspace is a subdirectory of a larger git repository' } });
       return false;
     }
-    if (opts.exclude?.length) {
+    {
+      // .harness/ holds the harness's own journals and spill files: never part of the user's history
+      const exclude = ['.harness/', ...(opts.exclude ?? [])];
       const prev = (await env.exists('.git/info/exclude')) ? await env.readFile('.git/info/exclude') : '';
-      const add = opts.exclude.filter((e) => !prev.includes(e));
+      const add = exclude.filter((e) => !prev.split('\n').includes(e));
       if (add.length) await env.writeFile('.git/info/exclude', `${prev}\n${add.join('\n')}\n`);
     }
     // Create the checkpoint branch if missing. If it exists, point HEAD at it without touching the
