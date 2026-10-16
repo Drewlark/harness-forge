@@ -22,6 +22,7 @@ import {
   gitCheckpoints,
   escalatingContext,
   contextAwareness,
+  emptyTurnGuard,
   type AgentConfig,
   type Environment,
   type HarnessPlugin,
@@ -123,7 +124,8 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
   env ??= new LocalEnvironment({ cwd });
 
   const tools: Tool[] = [...fsTools(), ...searchTools(), bashTool(), ...backgroundShellTools()];
-  const plugins: HarnessPlugin[] = [contextAwareness()];
+  // A reply with no text (the answer left in the model's reasoning) is sent back once more instead of accepted.
+  const plugins: HarnessPlugin[] = [contextAwareness(), emptyTurnGuard({ minChars: 1 })];
 
   if (c.planning) {
     plugins.push(planningPlugin()); // brings todo_write

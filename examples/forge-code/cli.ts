@@ -50,6 +50,22 @@ const oneShot = a.prompt !== undefined;
 const mode = (a.mode ?? (oneShot ? 'acceptEdits' : 'default')) as PermissionMode;
 const cwd = path.resolve(a.cwd!);
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
+// One queue for every line read (prompts and approvals): rl.question() drops lines that arrive while
+// no question is pending, which loses input when it's piped or typed ahead during a long run.
+const lines: string[] = [];
+const waiting: Array<(l: string | null) => void> = [];
+let stdinClosed = false;
+rl.on('line', (l) => (waiting.length ? waiting.shift()!(l) : lines.push(l)));
+rl.on('close', () => {
+  stdinClosed = true;
+  for (const w of waiting.splice(0)) w(null);
+});
+function ask(prompt: string): Promise<string | null> {
+  process.stdout.write(prompt);
+  if (lines.length) return Promise.resolve(lines.shift()!);
+  if (stdinClosed) return Promise.resolve(null);
+  return new Promise((resolve) => waiting.push(resolve));
+}
 
 // Approval prompt for 'ask' decisions. "a" remembers the answer for identical calls this session.
 const always = new Set<string>();
@@ -57,7 +73,7 @@ const approve: PermissionResolver = async (call, reason) => {
   const key = `${call.name}:${JSON.stringify(call.input)}`;
   if (always.has(key)) return { decision: 'allow' };
   const shown = call.name === 'bash' ? String((call.input as { command?: string }).command) : JSON.stringify(call.input).slice(0, 300);
-  const ans = (await rl.question(`\n? allow ${call.name}: ${shown}\n  (${reason}) [y/N/a] `)).trim().toLowerCase();
+  const ans = ((await ask(`\n? allow ${call.name}: ${shown}\n  (${reason}) [y/N/a] `)) ?? '').trim().toLowerCase();
   if (ans === 'a') always.add(key);
   return ans === 'y' || ans === 'a' ? { decision: 'allow' } : { decision: 'deny', reason: 'the user declined this action' };
 };
@@ -131,12 +147,9 @@ if (oneShot) {
 }
 
 while (true) {
-  let line: string;
-  try {
-    line = (await rl.question('\n> ')).trim();
-  } catch {
-    break; // stdin closed
-  }
+  const raw = await ask('\n> ');
+  if (raw === null) break; // stdin closed
+  const line = raw.trim();
   if (!line) continue;
   if (line.startsWith('/')) {
     const [cmd, arg] = line.slice(1).split(/\s+/, 2);
