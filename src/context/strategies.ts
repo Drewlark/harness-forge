@@ -303,7 +303,7 @@ export function handoffReset(opts: HandoffOptions = {}): { strategy: ContextStra
           if (warnedTurn !== null || u.tokens < triggerFor(session, u.window) * warnFrac) return;
           warnedTurn = session.turn;
           warnedAtMs = Date.now();
-          return { addContext: `Your context will be reset soon. Write a handoff note now to ${file} (overwrite it) so a fresh instance can continue seamlessly.\n\n${HANDOFF_TEMPLATE.text}` };
+          return { addContext: `Your context will be reset soon. Write a handoff note now to ${file} with the write tool (overwrite it) so a fresh instance can continue seamlessly.\n\n${HANDOFF_TEMPLATE.text}` };
         },
       },
       { event: 'compact.after', name: 'handoff:rearm', tier: 'observer', handler: () => void (warnedTurn = null) },

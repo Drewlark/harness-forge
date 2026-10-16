@@ -39,7 +39,7 @@ import type { HarnessPlugin, PermissionResolver, SessionHandle, Tool, ToolCallIn
 import { decisionsFor, emitCustom, hookApproved, recordDecision } from './ledger.ts';
 import { compilePathPattern, expandHome, isInside, toolPaths } from './paths.ts';
 import { analyzeShellCached, type ShellAnalysis, type SimpleCommand } from './shell.ts';
-import { gitParts } from './shell-labels.ts';
+import { AGENT_NOTES_PATH, gitParts } from './shell-labels.ts';
 
 export type RuleDecision = 'allow' | 'ask' | 'deny' | 'forbid';
 export type PermissionMode = 'default' | 'plan' | 'acceptEdits' | 'dontAsk' | 'autonomous';
@@ -453,7 +453,7 @@ export function createPermissionEngine(opts: PermissionEngineOptions = {}): Perm
       const ctx: RuleContext = { aliases, maxCommandLength: opts.maxCommandLength, ...rawCtx };
       const f = factsOf(call, ctx);
       const first = (list: ParsedRule[], m: 'every' | 'any') => list.find((r) => matchRule(r, f, ctx, m) === true);
-      const isProtected = (abs: string) => (opts.protectedPaths ?? DEFAULT_PROTECTED_PATHS).some((p) => compilePathPattern(p, ctx.cwd, ctx.home)(abs));
+      const isProtected = (abs: string) => !AGENT_NOTES_PATH.test(abs) && (opts.protectedPaths ?? DEFAULT_PROTECTED_PATHS).some((p) => compilePathPattern(p, ctx.cwd, ctx.home)(abs));
       const command = f.shell ? `\`${f.shell.command.length > 200 ? f.shell.command.slice(0, 200) + '…' : f.shell.command}\`` : call.name;
 
       if (f.shell?.criticalPathRemoval) {
