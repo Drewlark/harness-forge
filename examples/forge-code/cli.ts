@@ -31,6 +31,7 @@ const { values: a } = parseArgs({
     mode: { type: 'string' },
     allow: { type: 'string', multiple: true },
     sandbox: { type: 'boolean' },
+    network: { type: 'string' },
     verify: { type: 'string' },
     'max-cost': { type: 'string' },
     'max-turns': { type: 'string' },
@@ -41,7 +42,7 @@ const { values: a } = parseArgs({
 });
 if (a.help) {
   console.log(
-    `forge-code [-p prompt] [--model m] [--base-url url] [--mode default|acceptEdits|plan] [--allow rule]... [--[no-]sandbox (default on with -p)] [--verify cmd] [--max-cost usd] [--max-turns n] [--resume journal] [--cwd dir] [-v]`,
+    `forge-code [-p prompt] [--model m] [--base-url url] [--mode default|acceptEdits|plan] [--allow rule]... [--[no-]sandbox (default on with -p)] [--network packages|none|all] [--verify cmd] [--max-cost usd] [--max-turns n] [--resume journal] [--cwd dir] [-v]`,
   );
   process.exit(0);
 }
@@ -120,6 +121,7 @@ const { config, wired, warnings } = await forgeCode({
   approve: oneShot ? undefined : approve,
   // Unattended runs go in the OS sandbox by default, where commands need no approval; --no-sandbox opts out.
   sandbox: a.sandbox ?? oneShot,
+  network: a.network as 'packages' | 'none' | 'all' | undefined,
   verify: a.verify,
   maxCostUsd: a['max-cost'] ? Number(a['max-cost']) : undefined,
   maxTurns: a['max-turns'] ? Number(a['max-turns']) : undefined,
@@ -134,6 +136,13 @@ function newSession(): { session: Session; journal: string } {
 }
 let { session, journal } = newSession();
 
+/** The sandbox's egress proxy keeps the process alive until the environment is disposed. */
+async function quit(code: number): Promise<never> {
+  rl.close();
+  await (config.env as { dispose?: () => Promise<void> }).dispose?.().catch(() => {});
+  process.exit(code);
+}
+
 console.error(`forge-code · ${a.model}${a['base-url'] ? ` @ ${a['base-url']}` : ''} · ${cwd}\n  ${wired.join(' · ')}\n  journal ${path.relative(cwd, journal)}`);
 for (const w of warnings) console.error(`  warning: ${w}`);
 
@@ -141,10 +150,7 @@ process.on('SIGINT', () => {
   if (running) {
     session.abort('interrupted by user');
     console.error('\n[interrupted]');
-  } else {
-    rl.close();
-    process.exit(130);
-  }
+  } else void quit(130);
 });
 
 const report = (r: RunResult) => {
@@ -165,17 +171,16 @@ async function send(input: Parameters<Session['run']>[0]): Promise<RunResult> {
 
 if (a.resume) {
   const msgs = resumeInput(loadJournal(a.resume, { rootOnly: true }), { tools: config.tools, note: 'Resumed by the user: continue where you left off.', force: true });
-  if (!msgs) {
+  if (msgs) await send(msgs);
+  else {
     console.error(`nothing to resume in ${a.resume}`);
-    process.exit(1);
+    await quit(1);
   }
-  await send(msgs);
 }
 
 if (oneShot) {
   const r = await send(a.prompt!);
-  rl.close();
-  process.exit(r.status === 'completed' ? 0 : 1);
+  await quit(r.status === 'completed' ? 0 : 1);
 }
 
 while (true) {
@@ -204,4 +209,4 @@ while (true) {
   }
   await send(line);
 }
-rl.close();
+await quit(0);

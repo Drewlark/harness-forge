@@ -70,8 +70,10 @@ export interface ForgeCodeOptions {
   allow?: string[];
   /** Resolves 'ask' decisions; the REPL prompts the user. Without one, asks are denied with a reason. */
   approve?: PermissionResolver;
-  /** Run tools in the OS sandbox (Seatbelt on macOS, bubblewrap on Linux): writes confined to cwd, no network. */
+  /** Run tools in the OS sandbox (Seatbelt on macOS, bubblewrap on Linux): writes confined to cwd. */
   sandbox?: boolean;
+  /** Network inside the sandbox: package registries only (default), none, or all. */
+  network?: 'packages' | 'none' | 'all';
   /** Command that must pass before the agent may finish (e.g. "npm test"). */
   verify?: string;
   maxCostUsd?: number;
@@ -95,6 +97,9 @@ How to work:
 - Never weaken or delete tests to make them pass, and never special-case test inputs.
 - Use the todo list for work with several steps. Delegate broad code searches to the explore agent when it would flood your context.
 - When you are done, reply with a short summary of what you changed and how you verified it. If you could not finish, say exactly what is left and why.`;
+
+/** Package registries reachable from the sandbox by default, so the agent can install what it needs. */
+export const PACKAGE_HOSTS = ['pypi.org', 'files.pythonhosted.org', 'registry.npmjs.org', 'registry.yarnpkg.com', 'crates.io', 'static.crates.io', 'index.crates.io', 'proxy.golang.org', 'sum.golang.org'];
 
 const EXPLORE_SYSTEM = `You are a code search agent. Find what was asked for with search and read tools, then answer concisely with file paths, line numbers and the key facts. Do not modify anything.`;
 
@@ -120,14 +125,19 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
 
   let env = o.env;
   if (!env && o.sandbox) {
-    const best = await bestLocalEnvironment({ cwd, onWarning: (m) => warnings.push(m) });
+    const net = o.network ?? 'packages';
+    const network = net === 'packages' ? { mode: 'allowlist' as const, allow: PACKAGE_HOSTS } : { mode: net };
+    const best = await bestLocalEnvironment({ cwd, policy: { network }, onWarning: (m) => warnings.push(m) });
     env = best.env;
-    wired.push(`sandbox:${best.kind}`);
+    wired.push(`sandbox:${best.kind}${net === 'none' ? '' : `+net:${net}`}`);
   }
   env ??= new LocalEnvironment({ cwd });
   // The sandbox's own account of what is allowed (writable paths, $TMPDIR, no network), so the agent
   // doesn't spend turns discovering it by failing.
-  const envNote = o.sandbox && 'describe' in env && typeof env.describe === 'function' ? `Environment:\n${(env as { describe(): string }).describe()}` : '';
+  const envNote =
+    o.sandbox && 'describe' in env && typeof env.describe === 'function'
+      ? `Environment:\n${(env as { describe(): string }).describe()}${(o.network ?? 'packages') === 'packages' ? '\nPackage registries are reachable: install Python packages into a virtualenv in the workspace (python3 -m venv .venv && .venv/bin/pip install ...), npm packages with npm install. If something you need cannot be installed, say so; never substitute made-up values.' : ''}`
+      : '';
 
   // Existing files change through edit/multi_edit (reviewable diffs); write is for new or small files.
   const tools: Tool[] = [...fsTools({ maxOverwriteLines: 60 }), ...searchTools(), bashTool(), ...backgroundShellTools()];
