@@ -103,6 +103,8 @@ export class Session implements SessionHandle {
   private roundUntrusted = false;
   private warnedUnknownModel = new Set<string>();
   private modelOverride: { model: string; provider?: ModelProvider } | null = null;
+  /** run() may be called again with a follow-up (interactive use); setup and session.start happen once. */
+  private started = false;
 
   constructor(config: AgentConfig) {
     this.config = config;
@@ -276,6 +278,8 @@ export class Session implements SessionHandle {
   async run(input: string | Message[]): Promise<RunResult> {
     const cfg = this.config;
     const maxTurns = cfg.maxTurns ?? 200;
+    // maxTurns bounds each run(); a follow-up in the same session gets a fresh allowance
+    const firstTurn = this.turn;
     let status: RunStatus = 'completed';
     let reason: string | undefined;
     let finalText = '';
@@ -292,9 +296,12 @@ export class Session implements SessionHandle {
     }
 
     try {
-      for (const p of cfg.plugins ?? []) await p.setup?.(this);
-      this.emit({ ...this.base('session.start'), model: this.model, parent: cfg.parent ? { sessionId: cfg.parent.session.id, callId: cfg.parent.callId } : undefined } as AgentEvent);
-      await this.runHooks('session.start', { input: inputs });
+      if (!this.started) {
+        this.started = true;
+        for (const p of cfg.plugins ?? []) await p.setup?.(this);
+        this.emit({ ...this.base('session.start'), model: this.model, parent: cfg.parent ? { sessionId: cfg.parent.session.id, callId: cfg.parent.callId } : undefined } as AgentEvent);
+        await this.runHooks('session.start', { input: inputs });
+      }
 
       for (const msg of inputs) {
         if (msg.role === 'user') {
@@ -321,7 +328,7 @@ export class Session implements SessionHandle {
           reason = this.stopRequest.reason;
           break;
         }
-        if (this.turn >= maxTurns) {
+        if (this.turn - firstTurn >= maxTurns) {
           status = 'max_turns';
           reason = `reached maxTurns=${maxTurns}`;
           break;
