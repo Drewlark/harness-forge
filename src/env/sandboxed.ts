@@ -169,7 +169,9 @@ export abstract class SandboxedEnvironment extends LocalEnvironment {
 
   /** Extra env for sandboxed commands. */
   protected commandEnv(): Record<string, string> {
-    const env: Record<string, string> = { TMPDIR: this.tmpDir };
+    // PYTHONPYCACHEPREFIX: macOS's system Python caches bytecode under ~/Library/Caches, which the
+    // sandbox can't write, so py_compile and imports of fresh modules failed with EPERM.
+    const env: Record<string, string> = { TMPDIR: this.tmpDir, PYTHONPYCACHEPREFIX: `${this.tmpDir}/pycache` };
     if (this.proxy?.running) Object.assign(env, proxyEnv(this.proxy.url));
     return env;
   }
