@@ -7,7 +7,7 @@
  *   node examples/forge-code/cli.ts -p "fix the failing test" --verify "npm test" --mode acceptEdits
  *   node examples/forge-code/cli.ts --resume .harness/forge-code/<session>.jsonl
  *
- *   node examples/forge-code/cli.ts -p "..." --allow "Bash(npm run lint)" --sandbox   # --sandbox: shell commands run unasked in an OS sandbox
+ *   node examples/forge-code/cli.ts -p "..." --allow "Bash(npm run lint)" --no-sandbox   # -p runs in the OS sandbox unless --no-sandbox
  *
  * In the REPL: /mode <default|acceptEdits|plan>, /todos, /cost, /compact, /clear, /exit.
  * Ctrl-C interrupts the current request (the conversation continues); Ctrl-C at an empty prompt exits.
@@ -21,6 +21,7 @@ import { consoleSink } from '../../src/telemetry/index.ts';
 import { forgeCode } from './agent.ts';
 
 const { values: a } = parseArgs({
+  allowNegative: true,
   options: {
     model: { type: 'string', default: process.env.FORGE_MODEL ?? 'claude-sonnet-5-5' },
     'base-url': { type: 'string', default: process.env.FORGE_BASE_URL },
@@ -29,7 +30,7 @@ const { values: a } = parseArgs({
     prompt: { type: 'string', short: 'p' },
     mode: { type: 'string' },
     allow: { type: 'string', multiple: true },
-    sandbox: { type: 'boolean', default: false },
+    sandbox: { type: 'boolean' },
     verify: { type: 'string' },
     'max-cost': { type: 'string' },
     'max-turns': { type: 'string' },
@@ -40,7 +41,7 @@ const { values: a } = parseArgs({
 });
 if (a.help) {
   console.log(
-    `forge-code [-p prompt] [--model m] [--base-url url] [--mode default|acceptEdits|plan] [--allow rule]... [--sandbox] [--verify cmd] [--max-cost usd] [--max-turns n] [--resume journal] [--cwd dir] [-v]`,
+    `forge-code [-p prompt] [--model m] [--base-url url] [--mode default|acceptEdits|plan] [--allow rule]... [--[no-]sandbox (default on with -p)] [--verify cmd] [--max-cost usd] [--max-turns n] [--resume journal] [--cwd dir] [-v]`,
   );
   process.exit(0);
 }
@@ -117,7 +118,8 @@ const { config, wired, warnings } = await forgeCode({
   mode,
   allow: a.allow,
   approve: oneShot ? undefined : approve,
-  sandbox: a.sandbox,
+  // Unattended runs go in the OS sandbox by default, where commands need no approval; --no-sandbox opts out.
+  sandbox: a.sandbox ?? oneShot,
   verify: a.verify,
   maxCostUsd: a['max-cost'] ? Number(a['max-cost']) : undefined,
   maxTurns: a['max-turns'] ? Number(a['max-turns']) : undefined,

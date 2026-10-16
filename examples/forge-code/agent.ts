@@ -23,6 +23,7 @@ import {
   escalatingContext,
   contextAwareness,
   emptyTurnGuard,
+  editDiagnostics,
   type AgentConfig,
   type Environment,
   type HarnessPlugin,
@@ -48,11 +49,13 @@ export interface Components {
   guardrails: boolean;
   /** AGENTS.md / CLAUDE.md, skills, .mcp.json servers. */
   projectContext: boolean;
+  /** Syntax/undefined-name check after every file change, appended to the edit's result. */
+  diagnostics: boolean;
   /** Commit checkpoints at each stop (one-shot runs in a git repo). */
   checkpoints: boolean;
 }
 
-export const ALL_COMPONENTS: Components = { subagents: true, planning: true, stuck: true, context: true, guardrails: true, projectContext: true, checkpoints: false };
+export const ALL_COMPONENTS: Components = { subagents: true, planning: true, stuck: true, context: true, guardrails: true, projectContext: true, diagnostics: true, checkpoints: false };
 
 export interface ForgeCodeOptions {
   cwd: string;
@@ -171,6 +174,10 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
         warnings.push(`.mcp.json: ${(e as Error).message}`);
       }
     }
+  }
+  if (c.diagnostics) {
+    plugins.push(editDiagnostics());
+    wired.push('diagnostics');
   }
   if (c.stuck) {
     plugins.push(stuckDetector());

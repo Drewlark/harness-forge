@@ -53,7 +53,8 @@ export interface FsToolOptions {
   maxReadLines?: number;
   maxLineChars?: number;
   /**
-   * Refuse to overwrite an existing file longer than this many lines: changes to it go through
+   * Refuse to overwrite a pre-existing file longer than this many lines (files the agent created in
+   * this session are exempt): changes to it go through
    * `edit`/`multi_edit`. Whole-file rewrites cost output tokens, drop code the model didn't
    * reproduce, and can't be reviewed as a diff. Default: no limit.
    */
@@ -99,6 +100,8 @@ export function readTool(opts: FsToolOptions = {}): Tool {
   });
 }
 
+const CREATED_KEY = 'fs.createdFiles';
+
 export function writeTool(opts: FsToolOptions = {}): Tool {
   return defineTool<{ path: string; content: string }>({
     name: 'write',
@@ -110,13 +113,16 @@ export function writeTool(opts: FsToolOptions = {}): Tool {
       const stale = await checkFresh(ctx, abs, path, opts.requireRead ?? true);
       if (stale) return fail(stale);
       const existed = await ctx.env.exists(abs);
-      if (existed && opts.maxOverwriteLines !== undefined) {
+      const created = (ctx.session.state.get(CREATED_KEY) as Set<string> | undefined) ?? new Set<string>();
+      // the limit protects files that existed before the session; the agent may regenerate its own new files
+      if (existed && opts.maxOverwriteLines !== undefined && !created.has(abs)) {
         const n = (await ctx.env.readFile(abs)).split('\n').length;
         if (n > opts.maxOverwriteLines)
           return fail(`${path} already exists (${n} lines). Change it with \`edit\` (or \`multi_edit\` for several changes) instead of rewriting the whole file; \`write\` is for new files and files of at most ${opts.maxOverwriteLines} lines.`);
       }
       await ctx.env.writeFile(abs, content);
       await markRead(ctx, abs);
+      if (!existed) ctx.session.state.set(CREATED_KEY, created.add(abs));
       return ok(`${existed ? 'Overwrote' : 'Created'} ${path} (${content.split('\n').length} lines)`, { path: abs, filesChanged: [abs] });
     },
   });
