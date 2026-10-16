@@ -52,6 +52,12 @@ export interface FsToolOptions {
   requireRead?: boolean;
   maxReadLines?: number;
   maxLineChars?: number;
+  /**
+   * Refuse to overwrite an existing file longer than this many lines: changes to it go through
+   * `edit`/`multi_edit`. Whole-file rewrites cost output tokens, drop code the model didn't
+   * reproduce, and can't be reviewed as a diff. Default: no limit.
+   */
+  maxOverwriteLines?: number;
 }
 
 export function readTool(opts: FsToolOptions = {}): Tool {
@@ -104,6 +110,11 @@ export function writeTool(opts: FsToolOptions = {}): Tool {
       const stale = await checkFresh(ctx, abs, path, opts.requireRead ?? true);
       if (stale) return fail(stale);
       const existed = await ctx.env.exists(abs);
+      if (existed && opts.maxOverwriteLines !== undefined) {
+        const n = (await ctx.env.readFile(abs)).split('\n').length;
+        if (n > opts.maxOverwriteLines)
+          return fail(`${path} already exists (${n} lines). Change it with \`edit\` (or \`multi_edit\` for several changes) instead of rewriting the whole file; \`write\` is for new files and files of at most ${opts.maxOverwriteLines} lines.`);
+      }
       await ctx.env.writeFile(abs, content);
       await markRead(ctx, abs);
       return ok(`${existed ? 'Overwrote' : 'Created'} ${path} (${content.split('\n').length} lines)`, { path: abs, filesChanged: [abs] });

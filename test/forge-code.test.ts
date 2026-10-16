@@ -78,3 +78,19 @@ test('forge-code ablation flags remove components', async () => {
   assert.ok(!config.tools!.some((t) => t.name === 'task' || t.name === 'todo_write'));
   assert.equal(config.context, undefined);
 });
+
+test('fsTools maxOverwriteLines: a large existing file must be changed with edit, new and small files can be written', async () => {
+  const dir = repo();
+  writeFileSync(path.join(dir, 'big.js'), Array.from({ length: 100 }, (_, i) => `const x${i} = ${i};`).join('\n'));
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'read', input: { path: 'big.js' } }] },
+    { toolCalls: [{ name: 'write', input: { path: 'big.js', content: 'const x0 = 1;\n' } }] },
+    { toolCalls: [{ name: 'write', input: { path: 'fresh.js', content: 'new\n' } }] },
+    { text: 'done' },
+  ]);
+  const { config } = await forgeCode({ cwd: dir, model: 't', provider, mode: 'acceptEdits' });
+  await new Session(config).run('change x0');
+  assert.match(JSON.stringify(provider.requests[2].messages.at(-1)), /use|edit/i);
+  assert.equal(readFileSync(path.join(dir, 'big.js'), 'utf8').split('\n').length, 100, 'big.js untouched');
+  assert.equal(readFileSync(path.join(dir, 'fresh.js'), 'utf8'), 'new\n');
+});

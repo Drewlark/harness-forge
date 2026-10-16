@@ -123,7 +123,8 @@ export async function forgeCode(o: ForgeCodeOptions): Promise<ForgeCode> {
   }
   env ??= new LocalEnvironment({ cwd });
 
-  const tools: Tool[] = [...fsTools(), ...searchTools(), bashTool(), ...backgroundShellTools()];
+  // Existing files change through edit/multi_edit (reviewable diffs); write is for new or small files.
+  const tools: Tool[] = [...fsTools({ maxOverwriteLines: 60 }), ...searchTools(), bashTool(), ...backgroundShellTools()];
   // A reply with no text (the answer left in the model's reasoning) is sent back once more instead of accepted.
   const plugins: HarnessPlugin[] = [contextAwareness(), emptyTurnGuard({ minChars: 1 })];
 
