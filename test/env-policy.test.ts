@@ -71,6 +71,7 @@ describe('policy: filesystem decisions', () => {
   test('checkWrite: roots, deny beats allow, protected wins, symlink escape', () => {
     const ws = tmp();
     const outside = tmp();
+    fs.mkdirSync(path.join(ws, '.git'));
     fs.symlinkSync(outside, path.join(ws, 'escape'));
     const r = resolveFilesystemPolicy({ read: { default: 'allow' }, write: { allow: ['.'], deny: ['secrets'] }, protected: 'default' }, { cwd: ws, extraWriteRoots: [] });
     assert.deepEqual(checkWrite(r, path.join(ws, 'src/a.ts')), { allowed: true });
@@ -81,6 +82,24 @@ describe('policy: filesystem decisions', () => {
     assert.match((checkWrite(r, path.join(ws, '.git/hooks/pre-commit')) as { reason: string }).reason, /protected path/);
     assert.equal(checkWrite(r, path.join(ws, '.git/objects/ab')).allowed, true);
     assert.equal(checkWrite(r, path.join(ws, 'escape/pwned')).allowed, false, 'symlink to outside must not be writable');
+  });
+
+  test('git metadata: config/pointer files protected, git work dirs writable, .git file/absent .git protected', () => {
+    const repo = tmp();
+    fs.mkdirSync(path.join(repo, '.git'));
+    const r = resolveFilesystemPolicy(workspaceWritePolicy(), { cwd: repo });
+    for (const p of ['.git/commondir', '.git/config.worktree', '.git/info/attributes', '.git/worktrees/x/gitdir', '.git/modules/m/config']) {
+      assert.equal(checkWrite(r, path.join(repo, p)).allowed, false, p);
+    }
+    for (const p of ['.git/objects/ab/cd', '.git/refs/heads/x', '.git/index.lock', '.git/HEAD', '.git/logs/HEAD', '.git/packed-refs', '.git/MERGE_HEAD']) {
+      assert.equal(checkWrite(r, path.join(repo, p)).allowed, true, p);
+    }
+    const wt = tmp();
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${repo}/.git/worktrees/wt\n`);
+    assert.equal(checkWrite(resolveFilesystemPolicy(workspaceWritePolicy(), { cwd: wt }), path.join(wt, '.git')).allowed, false);
+    const none = tmp();
+    assert.equal(checkWrite(resolveFilesystemPolicy(workspaceWritePolicy(), { cwd: none }), path.join(none, '.git')).allowed, false);
+    assert.equal(checkWrite(resolveFilesystemPolicy(workspaceWritePolicy({ protected: ['.mcp.json'] }), { cwd: none }), path.join(none, '.git')).allowed, true);
   });
 
   test('checkDelete refuses to delete a directory containing a protected path', () => {

@@ -285,6 +285,6 @@ registerComponent({
   whenToUse: 'Every long-running harness (overload/rate limits can last minutes).',
   evidence: 'CLAUDE_CODE_RETRY_WATCHDOG retries 429/529 indefinitely with ≤5 min backoff.',
   overhead: 'none',
-  options: { maxAttempts: 'default 8', callTimeoutMs: 'default 15 min' },
-  build: (o) => ({ middleware: [retry({ maxAttempts: o.maxAttempts ?? 8 }), callTimeout(o.callTimeoutMs ?? 15 * 60_000)] }),
+  options: { maxAttempts: 'default 8', callTimeoutMs: 'default spec model.callTimeoutMs, else 15 min' },
+  build: (o, ctx) => ({ middleware: [retry({ maxAttempts: o.maxAttempts ?? 8 }), callTimeout(o.callTimeoutMs ?? ctx.spec.model.callTimeoutMs ?? 15 * 60_000)] }),
 });

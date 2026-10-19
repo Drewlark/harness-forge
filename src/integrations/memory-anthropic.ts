@@ -5,9 +5,10 @@
  * implementation (BetaLocalFilesystemMemoryTool): view (directories 2 levels deep,
  * files with 6-width line numbers, optional view_range), create (no overwrite),
  * str_replace (must be unique), insert, delete, rename (no overwrite) — all under
- * `/memories` (research/06 §5.2). Top-level `.md` files are mirrored into MEMORY.md
- * and files with frontmatter get their `modified` stamp refreshed, so the neutral
- * memory index/plugin stay current regardless of which command set the model uses.
+ * `/memories` (research/06 §5.2). Edits write exactly the edited text (no frontmatter
+ * rewrite or `modified` stamp, so line numbers the model saw stay valid); top-level
+ * `.md` files are mirrored into MEMORY.md so the neutral index stays current.
+ * `tool({ readOnly: true })` exposes only `view`.
  *
  * With the Anthropic API the tool can be declared natively as
  * `{ type: 'memory_20250818', name: 'memory' }`; `tool()` exposes the same schema as a
@@ -19,7 +20,6 @@ import path from 'node:path';
 import { s } from '../core/schema.ts';
 import type { Tool } from '../core/types.ts';
 import { defineTool, fail, ok } from '../tools/define.ts';
-import { parseFrontmatter, stringifyFrontmatter } from './frontmatter.ts';
 import { MEMORY_DIR_MODE as DIR_MODE, MEMORY_FILE_MODE as FILE_MODE, MEMORY_INDEX_FILE as INDEX, MEMORY_WRITE_POLICY, MemoryStore, atomicWrite, numberedLines } from './memory-store.ts';
 import { toPosix } from './util.ts';
 
@@ -61,11 +61,6 @@ export function anthropicMemoryToolHandler(storeOrDir: MemoryStore | string, opt
     if (rel.includes('/') || !rel.endsWith('.md') || rel === INDEX) return;
     const e = await store.read(rel);
     if (e) await store.upsertIndexLine(e);
-  };
-  const stampModified = async (abs: string) => {
-    const text = await fsp.readFile(abs, 'utf8');
-    const fm = parseFrontmatter(text);
-    if (fm.hasFrontmatter && path.basename(abs) !== INDEX) await atomicWrite(abs, stringifyFrontmatter({ ...fm.data, modified: store.timestamp() }, fm.body));
   };
 
   async function execute(cmd: AnthropicMemoryCommand): Promise<string> {
@@ -138,9 +133,8 @@ export function anthropicMemoryToolHandler(storeOrDir: MemoryStore | string, opt
         if (occurrences > 1) throw new Error(`No replacement was performed. Multiple occurrences of old_str \`${cmd.old_str}\` in lines: ${matching.join(', ')}. Please ensure it is unique`);
         const next = content.replace(cmd.old_str, () => cmd.new_str);
         await atomicWrite(abs, next);
-        await stampModified(abs);
         await syncIndex(abs);
-        const final = await fsp.readFile(abs, 'utf8');
+        const final = next;
         const pos = cmd.new_str ? final.indexOf(cmd.new_str) : -1;
         const at = pos >= 0 ? final.slice(0, pos).split('\n').length - 1 : (matching[0] ?? 1) - 1;
         const newLines = final.split('\n');
@@ -159,7 +153,6 @@ export function anthropicMemoryToolHandler(storeOrDir: MemoryStore | string, opt
         }
         lines.splice(cmd.insert_line, 0, cmd.insert_text.replace(/\n$/, ''));
         await atomicWrite(abs, lines.join('\n'));
-        await stampModified(abs);
         await syncIndex(abs);
         return `The file ${cmd.path} has been edited.`;
       }
@@ -191,14 +184,18 @@ export function anthropicMemoryToolHandler(storeOrDir: MemoryStore | string, opt
   }
 
   /** Harness Tool exposing the same command schema (works with any provider). */
-  function tool(toolOpts: { name?: string } = {}): Tool {
+  function tool(toolOpts: { name?: string; readOnly?: boolean } = {}): Tool {
+    const readOnly = !!toolOpts.readOnly;
+    const commands = readOnly ? (['view'] as const) : (['view', 'create', 'str_replace', 'insert', 'delete', 'rename'] as const);
     return defineTool<AnthropicMemoryCommand & Record<string, unknown>>({
       name: toolOpts.name ?? 'memory',
       description:
-        'Client-side memory directory at /memories that persists across conversations and context resets. Commands: view (path, optional view_range [start, end]), create (path, file_text), str_replace (path, old_str, new_str), insert (path, insert_line, insert_text), delete (path), rename (old_path, new_path). ASSUME INTERRUPTION: your context window might be reset at any moment, so record progress and learnings as you go. ' +
-        MEMORY_WRITE_POLICY,
+        readOnly
+          ? 'Read-only client-side memory directory at /memories that persists across conversations. Commands: view (path, optional view_range [start, end]).'
+          : 'Client-side memory directory at /memories that persists across conversations and context resets. Commands: view (path, optional view_range [start, end]), create (path, file_text), str_replace (path, old_str, new_str), insert (path, insert_line, insert_text), delete (path), rename (old_path, new_path). ASSUME INTERRUPTION: your context window might be reset at any moment, so record progress and learnings as you go. ' +
+            MEMORY_WRITE_POLICY,
       inputSchema: s.object({
-        command: s.enum(['view', 'create', 'str_replace', 'insert', 'delete', 'rename'] as const),
+        command: s.enum(commands),
         path: s.optional(s.string('Path starting with /memories')),
         view_range: s.optional(s.array(s.integer(), 'Optional [start_line, end_line]; -1 end means end of file', { minItems: 2, maxItems: 2 })),
         file_text: s.optional(s.string('Content for create')),
@@ -209,8 +206,9 @@ export function anthropicMemoryToolHandler(storeOrDir: MemoryStore | string, opt
         old_path: s.optional(s.string('Current path (rename)')),
         new_path: s.optional(s.string('New path (rename)')),
       }),
-      annotations: { readOnly: false, parallelSafe: false, effect: 'at-least-once' },
+      annotations: { readOnly, parallelSafe: readOnly, effect: readOnly ? 'none' : 'at-least-once' },
       async execute(input) {
+        if (readOnly && input.command !== 'view') return fail(`Memory is read-only: ${input.command} is not allowed`);
         const required: Record<string, string[]> = { view: ['path'], create: ['path', 'file_text'], str_replace: ['path', 'old_str', 'new_str'], insert: ['path', 'insert_line', 'insert_text'], delete: ['path'], rename: ['old_path', 'new_path'] };
         const missing = (required[input.command] ?? []).filter((k) => input[k] === undefined);
         if (missing.length) return fail(`${input.command} requires: ${missing.join(', ')}`);

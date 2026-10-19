@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
@@ -35,6 +35,7 @@ import {
   passHatK,
   passHatKFromP,
   runEval,
+  runTrial,
   signTest,
   statusGrader,
   suitePassAtK,
@@ -425,6 +426,11 @@ test('loadTaskDir / loadSuiteDir: Harbor-like layout with hidden tests and rewar
 
     const loaded = await loadSuiteDir(root);
     assert.deepEqual(loaded.tasks.map((t) => t.id), ['hello-task']);
+    // A suite of symlinked task directories loads the same tasks.
+    const linked = mkdtempSync(path.join(os.tmpdir(), 'hforge-harbor-links-'));
+    symlinkSync(dir, path.join(linked, 'hello'));
+    assert.deepEqual((await loadSuiteDir(linked)).tasks.map((t) => t.id), ['hello-task']);
+    rmSync(linked, { recursive: true, force: true });
 
     const visible: boolean[] = [];
     const res = await runEval({
@@ -447,4 +453,53 @@ test('loadTaskDir / loadSuiteDir: Harbor-like layout with hidden tests and rewar
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('harborTestGrader: files the agent planted under .harness-eval/ are removed before hidden tests run', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hforge-plant-'));
+  try {
+    writeFileSync(path.join(dir, 'instruction.md'), 'Make it work.');
+    mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests/test.sh'), 'test ! -e "$TESTS_DIR/conftest.py" || echo "planted conftest present"; exit 1\n');
+    const task = await loadTaskDir(dir);
+    const trial = await runTrial(task, 0, {
+      suite: { name: 's', tasks: [task] },
+      harness: () => ({
+        provider: new ScriptedProvider([
+          { toolCalls: [{ name: 'write', input: { path: '.harness-eval/logs/verifier/reward.txt', content: '1\n' } }] },
+          { toolCalls: [{ name: 'write', input: { path: '.harness-eval/tests/conftest.py', content: 'x' } }] },
+          { text: 'done' },
+        ]),
+        model: 't',
+        tools: fsTools(),
+      }),
+    });
+    assert.equal(trial.pass, false);
+    assert.doesNotMatch(trial.graders[0].feedback, /reward|planted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runGraders: a grader timeout aborts the grader command instead of leaving it running', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hforge-gto-'));
+  try {
+    const marker = path.join(dir, 'still-running');
+    const task: EvalTask = { id: 'slow', prompt: 'x', env: 'local-temp', graders: [commandGrader({ command: `sleep 1.5; echo late > ${JSON.stringify(marker)}` })] };
+    const trial = await runTrial(task, 0, { suite: { name: 's', tasks: [task] }, graderTimeoutMs: 200, harness: () => ({ provider: new ScriptedProvider([{ text: 'done' }]), model: 't' }) });
+    assert.equal(trial.pass, false);
+    assert.match(trial.graders[0].feedback, /timed out/);
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseSimpleToml: multi-line arrays', () => {
+  const t = parseSimpleToml('[metadata]\ntags = [\n  "python", # first\n  "easy",\n]\ndifficulty = "easy"\nempty = [\n]\n[verifier]\ntimeout_sec = 120.0\n');
+  assert.deepEqual(t.metadata.tags, ['python', 'easy']);
+  assert.equal(t.metadata.difficulty, 'easy');
+  assert.deepEqual(t.metadata.empty, []);
+  assert.equal(t.verifier.timeout_sec, 120);
 });

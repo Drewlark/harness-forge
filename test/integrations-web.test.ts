@@ -107,10 +107,37 @@ test('htmlToMarkdown: main content, headings, links, lists, code, tables, entiti
   assert.match(markdown, /```js\nfunction f\(\) \{\n {4}return 1 < 2;\n\}\n```/);
   assert.match(markdown, /Inline `x = 1` and _emphasis_\./);
   assert.match(markdown, /> Quoted text/);
-  assert.match(markdown, /\| A \| B \|\n\| 1 \| 2 \|/);
+  assert.match(markdown, /\| A \| B \|\n\| --- \| --- \|\n\| 1 \| 2 \|/);
   assert.match(markdown, /!\[diagram\]\(https:\/\/site\.test\/img\.png\)/);
   for (const junk of ['alert', 'color:red', 'Home', 'Site header', 'Copyright junk', 'hidden junk']) assert.doesNotMatch(markdown, new RegExp(junk));
   assert.equal(decodeEntities('&lt;&#65;&#x42;&nbsp;&unknown;'), '<AB &unknown;');
+});
+
+const md = (html: string) => htmlToMarkdown(html).markdown;
+
+test('htmlToMarkdown: only hidden / aria-hidden="true" / display:none hide content, not class names', () => {
+  assert.equal(
+    md('<body><div class="overflow-hidden"><p>Main</p></div><div hidden>x1</div><span aria-hidden="true">x2</span><div style="color:red; display: none">x3</div><div data-note="hidden">kept</div></body>'),
+    'Main\n\nkept',
+  );
+});
+
+test('htmlToMarkdown: blank lines inside <pre> are preserved', () => {
+  const code = 'import os\n\n\ndef f():\n    pass';
+  assert.equal(md(`<body><pre><code>${code}</code></pre></body>`), '```\n' + code + '\n```');
+});
+
+test('htmlToMarkdown: <li><p>…</p></li> keeps text on the bullet line', () => {
+  assert.equal(md('<body><ul><li><p>First</p></li><li><p>Second</p></li></ul></body>'), '- First\n- Second');
+  assert.equal(md('<body><p>Intro</p><ul>\n <li>\n  <p>a</p>\n  <p>b</p>\n </li>\n <li>c<ul><li>n</li></ul></li></ul><p>after</p></body>'), 'Intro\n\n- a\n\nb\n- c\n  - n\n\nafter');
+});
+
+test('htmlToMarkdown: tables get the GFM header separator row', () => {
+  assert.equal(md('<body><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body>'), '| A | B |\n| --- | --- |\n| 1 | 2 |');
+});
+
+test('htmlToMarkdown: <!DOCTYPE> / <?xml?> do not leak when <body> is omitted', () => {
+  assert.equal(md('<!DOCTYPE html><?xml version="1.0"?><html><p>Hi</p></html>'), 'Hi');
 });
 
 test('SSRF policy: private, loopback, link-local, metadata, IPv6-mapped; domain allow/deny', () => {

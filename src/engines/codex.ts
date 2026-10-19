@@ -96,7 +96,8 @@ export class CodexJsonParser {
   turnFailed: string | null = null;
   readonly totals: UsageTotals = emptyTotals();
   private started = false;
-  private turnText = '';
+  /** agent_message texts of the open turn; emitted as one assistant message after the turn's model.response. */
+  private turnTexts: string[] = [];
   private turnStartedAt: number;
   private open = new Map<string, { name: string; input: unknown; ts: number }>();
   private readonly emit: (e: AgentEvent) => void;
@@ -141,7 +142,7 @@ export class CodexJsonParser {
       case 'turn.started':
         this.start();
         this.turns++;
-        this.turnText = '';
+        this.flushMessage();
         this.turnStartedAt = this.now();
         this.emit({ type: 'turn.start', ...this.base(), turn: this.turns });
         return;
@@ -165,12 +166,14 @@ export class CodexJsonParser {
         this.totals.reasoningTokens = (this.totals.reasoningTokens ?? 0) + (usage.reasoningTokens ?? 0);
         this.totals.costUsd += costUsd;
         this.totals.modelCalls++;
-        this.emit({ type: 'model.response', ...this.base(), turn: this.turns || this.completedTurns, model: this.model, provider: 'codex', usage, costUsd, latencyMs: Math.max(0, this.now() - this.turnStartedAt), stopReason: 'end_turn', text: this.turnText });
+        this.emit({ type: 'model.response', ...this.base(), turn: this.turns || this.completedTurns, model: this.model, provider: 'codex', usage, costUsd, latencyMs: Math.max(0, this.now() - this.turnStartedAt), stopReason: 'end_turn', text: this.turnTexts.join('\n\n') });
+        this.flushMessage();
         return;
       }
       case 'turn.failed':
         this.start();
         this.turnFailed = String(j.error?.message ?? j.message ?? 'turn failed');
+        this.flushMessage();
         this.emit({ type: 'log', ...this.base(), level: 'error', message: `codex turn failed: ${this.turnFailed}`, data: j });
         return;
       case 'error':
@@ -180,6 +183,18 @@ export class CodexJsonParser {
       default:
         this.emit({ type: 'custom', ...this.base(), name: `codex.${j.type ?? 'unknown'}`, data: j });
     }
+  }
+
+  /**
+   * Codex reports usage once per turn (turn.completed), after the turn's agent_message items, so the
+   * assistant text is held back and emitted after model.response — the order the in-process loop and
+   * the Claude Code parser use, which trajectory/ATIF export pairs into one model step per turn.
+   */
+  private flushMessage(): void {
+    if (!this.turnTexts.length) return;
+    const text = this.turnTexts.join('\n\n');
+    this.turnTexts = [];
+    this.emit({ type: 'message', ...this.base(), message: { role: 'assistant', content: [{ type: 'text', text }], meta: { kind: 'assistant', source: 'codex' } }, epoch: 1 });
   }
 
   private describe(item: any): { name: string; input: unknown } {
@@ -214,9 +229,10 @@ export class CodexJsonParser {
   private itemCompleted(item: any): void {
     if (item.type === 'agent_message') {
       const text = String(item.text ?? '');
-      this.turnText += text;
-      if (text.trim()) this.finalText = text;
-      this.emit({ type: 'message', ...this.base(), message: { role: 'assistant', content: [{ type: 'text', text }], meta: { kind: 'assistant', source: 'codex' } }, epoch: 1 });
+      if (text.trim()) {
+        this.turnTexts.push(text);
+        this.finalText = text;
+      }
       return;
     }
     if (item.type === 'reasoning') {
@@ -261,6 +277,7 @@ export class CodexJsonParser {
     this.start();
     for (const [id, c] of this.open) this.emit({ type: 'tool.end', ...this.base(), call: { id, name: c.name, input: c.input }, result: { content: 'tool call did not complete before the process ended', isError: true }, durationMs: this.now() - c.ts });
     this.open.clear();
+    this.flushMessage();
     let status: RunStatus;
     let reason: string | undefined;
     if (exit.aborted) [status, reason] = ['aborted', 'aborted by caller'];

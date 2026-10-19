@@ -90,6 +90,15 @@ export function parseSkillFile(file: string, warnings: string[] = []): Skill | n
   };
 }
 
+/** Dirent type that follows symlinks (Dirent.isFile/isDirectory are false for links). */
+function entryKind(dir: string, e: fs.Dirent): 'file' | 'dir' | undefined {
+  if (e.isFile()) return 'file';
+  if (e.isDirectory()) return 'dir';
+  if (!e.isSymbolicLink()) return undefined;
+  const st = fs.statSync(path.join(dir, e.name), { throwIfNoEntry: false });
+  return st?.isFile() ? 'file' : st?.isDirectory() ? 'dir' : undefined;
+}
+
 /**
  * Discover skills in `dirs` (priority order; first definition of a name wins).
  * Each dir may itself be a skill (contains SKILL.md) or contain skill subdirectories
@@ -100,14 +109,18 @@ export function loadSkills(dirs: string | string[], opts: { maxDepth?: number } 
   const skills: Skill[] = [];
   const seen = new Map<string, string>();
   const maxDepth = opts.maxDepth ?? 2;
+  const visited = new Set<string>(); // real paths, so symlink cycles/aliases are walked once
   const visit = (dir: string, depth: number) => {
     let entries: fs.Dirent[];
     try {
+      const real = fs.realpathSync(dir);
+      if (visited.has(real)) return;
+      visited.add(real);
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
       return;
     }
-    const skillFile = entries.find((e) => e.isFile() && e.name === 'SKILL.md');
+    const skillFile = entries.find((e) => e.name === 'SKILL.md' && entryKind(dir, e) === 'file');
     if (skillFile) {
       const skill = parseSkillFile(path.join(dir, 'SKILL.md'), warnings);
       if (!skill) return;
@@ -121,7 +134,7 @@ export function loadSkills(dirs: string | string[], opts: { maxDepth?: number } 
     }
     if (depth >= maxDepth) return;
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') visit(path.join(dir, e.name), depth + 1);
+      if (!e.name.startsWith('.') && e.name !== 'node_modules' && entryKind(dir, e) === 'dir') visit(path.join(dir, e.name), depth + 1);
     }
   };
   for (const d of Array.isArray(dirs) ? dirs : [dirs]) {

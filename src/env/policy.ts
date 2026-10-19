@@ -13,9 +13,10 @@
  *           the most specific (longest) entry wins, ties go to deny.
  *  - write: deny-by-default; only under `allow` roots; `deny` beats `allow`.
  *  - protected: always read-only, even inside writable roots. `'default'` ⇒
- *           DEFAULT_PROTECTED_PATHS (.git/hooks, .git/config, shell rc files, .mcp.json,
- *           .claude/, .codex/, .agents/, .vscode/, …). Relative entries apply under EVERY
- *           writable root; `~/` and absolute entries apply as-is.
+ *           DEFAULT_PROTECTED_PATHS (git config/pointer metadata — GIT_PROTECTED_PATHS —,
+ *           shell rc files, .mcp.json, .claude/, .codex/, .agents/, .vscode/, …). Relative
+ *           entries apply under EVERY writable root; `~/` and absolute entries apply as-is.
+ *           A root's `.git` itself is protected when it is a gitdir-pointer file or absent.
  *  - network: `none` | `all` | `allowlist` (hostname patterns enforced by a proxy,
  *           because Seatbelt/Landlock only see ports — research/03 §1.2, §1.7).
  *           Patterns: `example.com` exact, `*.example.com` subdomains only,
@@ -72,10 +73,35 @@ export const SHELL_RC_FILES: readonly string[] = [
   '.gitconfig',
 ];
 
-/** Always write-protected paths (srt mandatory denies + Codex `.git`/`.codex`/`.agents`). */
-export const DEFAULT_PROTECTED_PATHS: readonly string[] = [
+/**
+ * Git metadata the agent must not write: everything git reads as configuration or as
+ * a pointer to another git dir, so a planted value can't make the HOST's next `git status`
+ * run agent code (core.fsmonitor, hooks, a `commondir` pointing at an agent-written
+ * config, a linked worktree's `config.worktree`/`gitdir`, submodule git dirs with their
+ * own config/hooks). Everything git writes during normal work stays writable: objects/,
+ * refs/, logs/, index, HEAD, packed-refs, ORIG_HEAD/FETCH_HEAD/MERGE_*, COMMIT_EDITMSG,
+ * rebase-merge/, sequencer/ — so add/commit/checkout/stash/merge/rebase work in the sandbox.
+ *
+ * A deny-list rather than Codex's "all of .git read-only + carve-outs" because carve-outs
+ * would need writable *non-existent* paths (index.lock, HEAD.lock, …) that bubblewrap
+ * can't bind. Plus: when a writable root's `.git` is a FILE (linked worktree/submodule
+ * gitdir pointer) or doesn't exist, `.git` itself is protected (see resolveFilesystemPolicy),
+ * so the agent can't repoint or plant a git dir. Not covered: `.git` in subdirectories,
+ * and `exec` lines in an in-progress rebase todo (run only if the host continues that rebase).
+ */
+export const GIT_PROTECTED_PATHS: readonly string[] = [
   '.git/hooks',
   '.git/config',
+  '.git/config.worktree',
+  '.git/commondir',
+  '.git/info',
+  '.git/worktrees',
+  '.git/modules',
+];
+
+/** Always write-protected paths (srt mandatory denies + Codex `.git`/`.codex`/`.agents`). */
+export const DEFAULT_PROTECTED_PATHS: readonly string[] = [
+  ...GIT_PROTECTED_PATHS,
   ...SHELL_RC_FILES,
   ...SHELL_RC_FILES.map((f) => `~/${f}`),
   '~/.ssh',
@@ -180,6 +206,14 @@ export interface ResolveFsOptions {
 
 const uniq = (xs: string[]) => [...new Set(xs)];
 
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export function resolveFilesystemPolicy(policy: FilesystemPolicy, o: ResolveFsOptions): ResolvedFilesystemPolicy {
   const home = o.home ?? os.homedir();
   const res = (p: string) => canonicalPath(resolvePolicyPath(p, o.cwd, home));
@@ -189,6 +223,14 @@ export function resolveFilesystemPolicy(policy: FilesystemPolicy, o: ResolveFsOp
   for (const entry of protectedEntries) {
     if (entry.startsWith('~') || path.isAbsolute(entry)) prot.push(res(entry));
     else for (const root of writeAllow) prot.push(canonicalPath(path.join(root, entry)));
+  }
+  // A `.git` FILE is a gitdir pointer (linked worktree/submodule): rewriting it, or creating
+  // one where there is no repo, points the host's git at an agent-written config.
+  if (protectedEntries.some((e) => e === '.git' || e.startsWith('.git/'))) {
+    for (const root of writeAllow) {
+      const dotGit = path.join(root, '.git');
+      if (!isDirectory(dotGit)) prot.push(canonicalPath(dotGit));
+    }
   }
   return {
     readDefault: policy.read.default,
@@ -296,13 +338,17 @@ export interface EgressDecision {
   matched?: string;
 }
 
-/** Hostname-level network decision (before DNS). Deny patterns win over allow patterns. */
+/**
+ * Hostname-level network decision (before DNS). Deny patterns win over allow patterns.
+ * A `host:port` allow entry opens that port only, so with no port in hand it matches nothing
+ * (it must not grant every port); a port-bound deny entry still matches an unknown port.
+ */
 export function checkHost(policy: NetworkPolicy, host: string, port?: number): EgressDecision {
   if (policy.mode === 'none') return { allowed: false, reason: 'network access is disabled (mode none)' };
   if (policy.mode === 'all') return { allowed: true, reason: 'network mode all' };
   const denied = (policy.deny ?? []).find((p) => matchHostPattern(p, host, port));
   if (denied) return { allowed: false, reason: `host ${host} matches deny pattern "${denied}"` };
-  const matched = policy.allow.find((p) => matchHostPattern(p, host, port));
+  const matched = policy.allow.find((p) => matchHostPattern(p, host, port) && (port !== undefined || parseHostPattern(p).port === undefined));
   if (!matched) return { allowed: false, reason: `host ${host}${port ? `:${port}` : ''} is not in the network allowlist (${policy.allow.join(', ') || 'empty'})` };
   return { allowed: true, reason: `matches "${matched}"`, matched };
 }

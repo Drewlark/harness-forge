@@ -94,6 +94,8 @@ export interface OverlayAutonomy {
   goal?: boolean | GoalSpec;
   /** Cap on consecutive refused stops (stop gate). Default 8 (Claude Code's own block cap). */
   maxStopBlocks?: number;
+  /** Names of `verifiers` the stop gate runs. Default: all. */
+  stopGateVerifiers?: string[];
   loopDetect?: boolean | LoopDetectSpec;
   budget?: false | BudgetSpec;
   /** Default on. */
@@ -163,8 +165,11 @@ export interface RalphSpec {
   maxBudgetUsdPerIteration?: number;
   /** Stop the loop when cumulative `total_cost_usd` reaches this. */
   maxTotalUsd?: number;
+  /** Total wall clock; fractional hours allowed. */
   maxHours?: number;
   iterationTimeoutMin?: number;
+  /** File whose presence stops the loop. Default: the kill switch file, else AGENT_STOP. */
+  killFile?: string;
   maxConsecutiveFailures?: number;
   model?: string;
   permissionMode?: PermissionMode;
@@ -219,6 +224,7 @@ export interface NormalizedAutonomy {
   autoContinue: AutoContinueSpec | null;
   goal: GoalSpec | null;
   maxStopBlocks: number;
+  stopGateVerifiers?: string[];
   loopDetect: LoopDetectSpec | null;
   budget: BudgetSpec | null;
   killSwitch: { file?: string; halt?: boolean } | null;
@@ -238,6 +244,7 @@ export function normalizeAutonomy(spec: OverlaySpec): NormalizedAutonomy {
     stopGate: (a.stopGate ?? true) && !goal && spec.verifiers.length > 0,
     autoContinue: opt<AutoContinueSpec>(a.autoContinue, false),
     maxStopBlocks: a.maxStopBlocks ?? 8,
+    stopGateVerifiers: a.stopGateVerifiers,
     loopDetect: opt<LoopDetectSpec>(a.loopDetect, false),
     budget: budget && (budget.maxToolCalls || budget.maxWallClockMin) ? budget : null,
     killSwitch: opt(a.killSwitch, true),
@@ -267,7 +274,7 @@ export function buildHookConfig(spec: OverlaySpec, stateDir: string): Record<str
     stateDir,
     verifiers: spec.verifiers.map((v) => ({ name: v.name, command: v.command, ...(v.timeoutSec ? { timeoutSec: v.timeoutSec } : {}), ...(v.hint ? { hint: v.hint } : {}) })),
     prompts: PROMPTS_FOR_HOOKS,
-    stopGate: { enabled: n.stopGate, maxBlocks: n.maxStopBlocks },
+    stopGate: { enabled: n.stopGate, maxBlocks: n.maxStopBlocks, ...(n.stopGateVerifiers ? { verifiers: n.stopGateVerifiers } : {}) },
     protectedPaths: n.protectedPaths,
   };
   if (n.goal) cfg.goal = { objective: n.goal.objective ?? spec.objective, promise: n.goal.promise ?? 'COMPLETE', ...stripUndef({ ...n.goal, objective: undefined, promise: undefined }), statusFile: `${stateDir}/goal-status.json` };

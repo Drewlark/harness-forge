@@ -197,9 +197,17 @@ export function parseRoute(value: unknown, names: string[]): string | null {
   } catch {
     /* not JSON */
   }
-  const byLength = [...names].sort((a, b) => b.length - a.length);
+  // Free text: the route mentioned first is the one chosen ("code, not billing" → code);
+  // on a tie at the same position the longer name wins ("billing support" over "billing").
   const escape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return byLength.find((n) => new RegExp(`(^|[^\\w-])${escape(n)}($|[^\\w-])`, 'i').test(t)) ?? null;
+  let best: { name: string; at: number } | null = null;
+  for (const n of names) {
+    const m = new RegExp(`(^|[^\\w-])${escape(n)}($|[^\\w-])`, 'i').exec(t);
+    if (!m) continue;
+    const at = m.index + m[1].length;
+    if (!best || at < best.at || (at === best.at && n.length > best.name.length)) best = { name: n, at };
+  }
+  return best?.name ?? null;
 }
 
 export function router(opts: RouterOptions): TopologyRunner<RouterResult> {

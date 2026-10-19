@@ -26,7 +26,7 @@ import { budgetGovernor, BudgetPool } from '../autonomy/budget.ts';
 import { denyAndContinue, modelApprover } from '../autonomy/human.ts';
 import { jsonlJournal } from '../autonomy/journal.ts';
 import { defaultEpisodePrompt, featureListTaskSource, markdownTaskSource, runOuterLoop, type OuterLoopResult } from '../autonomy/outer-loop.ts';
-import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext } from '../context/strategies.ts';
+import { maskObservations, summarizeHistory, handoffReset, escalatingContext, slidingWindow, anthropicNativeContext, cacheAwareContext } from '../context/strategies.ts';
 import { profileFor, type ModelProfile } from './profiles.ts';
 import { getComponent, type BuildContext, type ComponentOutput } from './registry.ts';
 import { EXTRA_TOOLS } from './tool-registry.ts';
@@ -68,10 +68,28 @@ export function createProvider(model: HarnessSpec['model']): ModelProvider {
     case 'anthropic':
       return new AnthropicProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : undefined, baseURL: model.baseURL });
     case 'openai-compatible':
-      return new OpenAICompatibleProvider({ apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY, baseURL: model.baseURL, name: model.baseURL ? new URL(model.baseURL).hostname : 'openai' });
+      return new OpenAICompatibleProvider({
+        apiKey: model.apiKeyEnv ? process.env[model.apiKeyEnv] : process.env.OPENAI_API_KEY,
+        baseURL: model.baseURL,
+        name: model.baseURL ? new URL(model.baseURL).hostname : 'openai',
+        stream: model.stream ?? isLocalBaseURL(model.baseURL),
+        ...(model.contextWindow ? { capabilities: { contextWindow: model.contextWindow } } : {}),
+      });
     case 'scripted':
       throw new Error('scripted provider must be passed programmatically via BuildOptions.provider');
   }
+}
+
+/** True for servers on this machine or the local network, where long non-streamed calls are common. */
+export function isLocalBaseURL(baseURL: string | undefined): boolean {
+  if (!baseURL) return false;
+  let host: string;
+  try {
+    host = new URL(baseURL).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  return host === 'localhost' || host === '::1' || host === '0.0.0.0' || host.endsWith('.local') || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
 }
 
 export async function createEnvironment(e: HarnessSpec['environment']): Promise<Environment> {
@@ -165,6 +183,8 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
 
   const verifiers = new Map<string, Verifier>();
   for (const v of spec.verifiers ?? []) verifiers.set(v.name, buildVerifier(v, utility));
+  // Pin diff-integrity baselines now, before the agent (or checkpoints) can commit and hide changes from `git diff`.
+  for (const v of verifiers.values()) if ('setBaseline' in v) await (v as ReturnType<typeof diffIntegrityVerifier>).setBaseline(env);
   const ctx: BuildContext = {
     spec,
     task: opts.task,
@@ -193,6 +213,8 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
 
   const absorb = (out: ComponentOutput) => {
     plugins.push(...(out.plugins ?? []));
+    // `onSession` is part of the component contract: run it when each session is set up.
+    if (out.onSession) plugins.push({ name: 'component:on-session', setup: out.onSession });
     tools.push(...(out.tools ?? []));
     middleware.push(...(out.middleware ?? []));
     sinks.push(...(out.sinks ?? []));
@@ -239,6 +261,10 @@ export async function buildHarness(spec: HarnessSpec, opts: BuildOptions = {}): 
       case 'anthropic-native':
         providerOptions = mergeProviderOptions(providerOptions, anthropicNativeContext(w).providerOptions);
         break;
+    }
+    if (context && c.cacheTtlSeconds) {
+      context = cacheAwareContext(context, { ttlMs: c.cacheTtlSeconds * 1000, profile: w.profile });
+      used.push('context/cache-aware');
     }
     used.push(`context/${c.strategy}`);
   }

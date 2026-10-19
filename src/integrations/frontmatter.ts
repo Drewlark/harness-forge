@@ -152,7 +152,7 @@ function parseMap(lines: Line[], pos: { i: number }, indent: number, errors: str
       if (next && (next.indent > indent || (next.indent === indent && (next.text === '-' || next.text.startsWith('- '))))) {
         out[key] = parseBlock(lines, pos, next.indent, errors);
       } else out[key] = null;
-    } else if (/^[|>][+-]?\d*$/.test(rest)) {
+    } else if (/^[|>](?:[+-]?\d*|\d*[+-]?)$/.test(rest)) {
       out[key] = parseBlockScalar(lines, pos, indent, rest);
     } else {
       // Plain multi-line scalar: continuation lines indented deeper than the key.
@@ -168,7 +168,7 @@ function parseMap(lines: Line[], pos: { i: number }, indent: number, errors: str
         while (pos.i < lines.length && !closesQuote(value)) value += ' ' + lines[pos.i++].text.trim();
       }
       if (cont.length) value = [stripComment(value), ...cont].join(' ');
-      out[key] = parseScalar(quoted ? value : stripComment(value));
+      out[key] = parseScalar(stripComment(value));
     }
   }
   return out;
@@ -189,8 +189,10 @@ function closesQuote(v: string): boolean {
 function parseBlockScalar(lines: Line[], pos: { i: number }, parentIndent: number, header: string): string {
   const folded = header[0] === '>';
   const chomp = header.includes('-') ? 'strip' : header.includes('+') ? 'keep' : 'clip';
+  // An explicit indentation indicator (`|2`, `>-3`) fixes the block indentation relative to the parent.
+  const indicator = /[1-9]/.exec(header);
   const body: string[] = [];
-  let blockIndent = -1;
+  let blockIndent = indicator ? parentIndent + Number(indicator[0]) : -1;
   while (pos.i < lines.length) {
     const l = lines[pos.i];
     if (l.text.trim() === '') {
@@ -211,14 +213,25 @@ function parseBlockScalar(lines: Line[], pos: { i: number }, parentIndent: numbe
   }
   let text: string;
   if (folded) {
+    // YAML line folding: a break between two non-empty, non-more-indented lines becomes a space;
+    // otherwise breaks are kept, and each blank line inside the block is one newline.
     text = '';
-    for (let i = 0; i < body.length; i++) {
-      const line = body[i];
-      if (i === 0) text = line;
-      else if (line === '' || /^\s/.test(line)) text += '\n' + line;
-      else text += (body[i - 1] === '' || /^\s/.test(body[i - 1]) ? '' : ' ') + line;
+    let blanks = 0;
+    let prev: string | null = null;
+    const more = (l: string) => /^[ \t]/.test(l);
+    for (const line of body) {
+      if (line === '') {
+        blanks++;
+        continue;
+      }
+      if (prev === null) text = '\n'.repeat(blanks) + line;
+      else if (more(line) || more(prev)) text += '\n'.repeat(blanks + 1) + line;
+      else text += blanks ? '\n'.repeat(blanks) + line : ' ' + line;
+      prev = line;
+      blanks = 0;
     }
   } else text = body.join('\n');
+  if (!body.length) return chomp === 'keep' ? '\n'.repeat(trailing) : '';
   if (chomp === 'strip') return text;
   if (chomp === 'keep') return text + '\n'.repeat(trailing + 1);
   return text + '\n';
@@ -287,23 +300,39 @@ function scalarToYaml(v: unknown): string {
   return needsQuote(s) ? JSON.stringify(s) : s;
 }
 
-/** Serialize a flat-ish record (scalars, string arrays, one-level maps) as a frontmatter block + body. */
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const yamlKey = (k: string) => (needsQuote(k) ? JSON.stringify(k) : k);
+
+/** One `key: value` entry at `depth`, recursing so nested lists and maps keep their shape. */
+function emitKey(key: string, value: unknown, depth: number, out: string[]): void {
+  const pad = '  '.repeat(depth);
+  if (Array.isArray(value) && value.length) {
+    out.push(`${pad}${yamlKey(key)}:`);
+    for (const item of value) emitItem(item, depth + 1, out);
+  } else if (isMap(value) && Object.keys(value).length) {
+    out.push(`${pad}${yamlKey(key)}:`);
+    for (const [k, v] of Object.entries(value)) emitKey(k, v, depth + 1, out);
+  } else out.push(`${pad}${yamlKey(key)}: ${Array.isArray(value) ? '[]' : isMap(value) ? '{}' : scalarToYaml(value)}`);
+}
+
+/** One `- item` of a block sequence at `depth`; a map item keeps its first key on the dash line. */
+function emitItem(item: unknown, depth: number, out: string[]): void {
+  const pad = '  '.repeat(depth);
+  if (isMap(item) && Object.keys(item).length) {
+    const lines: string[] = [];
+    for (const [k, v] of Object.entries(item)) emitKey(k, v, depth + 1, lines);
+    lines[0] = `${pad}- ${lines[0].slice(pad.length + 2)}`;
+    out.push(...lines);
+  } else if (Array.isArray(item) && item.length) {
+    out.push(`${pad}-`);
+    for (const it of item) emitItem(it, depth + 1, out);
+  } else out.push(`${pad}- ${Array.isArray(item) ? '[]' : isMap(item) ? '{}' : scalarToYaml(item)}`);
+}
+
+/** Serialize a record (scalars, lists and maps, nested to any depth) as a frontmatter block + body. */
 export function stringifyFrontmatter(data: Record<string, unknown>, body: string): string {
   const out: string[] = ['---'];
-  for (const [k, v] of Object.entries(data)) {
-    if (v === undefined) continue;
-    const key = needsQuote(k) ? JSON.stringify(k) : k;
-    if (Array.isArray(v)) {
-      if (!v.length) out.push(`${key}: []`);
-      else {
-        out.push(`${key}:`);
-        for (const item of v) out.push(`  - ${scalarToYaml(item)}`);
-      }
-    } else if (v && typeof v === 'object') {
-      out.push(`${key}:`);
-      for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) out.push(`  ${needsQuote(k2) ? JSON.stringify(k2) : k2}: ${scalarToYaml(v2)}`);
-    } else out.push(`${key}: ${scalarToYaml(v)}`);
-  }
+  for (const [k, v] of Object.entries(data)) if (v !== undefined) emitKey(k, v, 0, out);
   out.push('---');
   return `${out.join('\n')}\n${body.startsWith('\n') ? body.slice(1) : body}`;
 }

@@ -6,6 +6,7 @@
  *   handoffReset        agent writes a handoff note at a warning threshold; fresh epoch seeded from it
  *   slidingWindow       emergency: keep the task + the most recent turns that fit
  *   escalatingContext   composite ladder: mask → summarize → reset (research/06 §3.10)
+ *   cacheAwareContext   wrapper: act early when the prompt cache has already expired
  *   anthropicNativeContext  provider-side compaction / tool-result clearing (no client transition)
  *
  * Evidence: observation masking matched LLM summarization at ~half the cost on
@@ -19,7 +20,7 @@
  * blocks are stripped from carried-over turns (they are bound to the old prefix).
  */
 import type { ContentPart, ContextState, ContextStrategy, EpochTransition, HarnessPlugin, Message, ModelProvider, SessionHandle } from '../core/types.ts';
-import { estimateMessageTokens, estimateTokens, stableStringify, textOf } from '../core/util.ts';
+import { estimateMessageTokens, estimateTokens, stableStringify, textOf, USER_MESSAGES_KEY } from '../core/util.ts';
 import { CONTEXT_AWARENESS, HANDOFF_TEMPLATE, SUMMARY_TEMPLATE } from '../prompts/library.ts';
 import { clearReadState, markFileSeen } from '../tools/fs.ts';
 import { getTodos, renderTodos } from '../tools/todo.ts';
@@ -31,15 +32,17 @@ import { contextProfile, thresholds, type ContextProfile } from './profiles.ts';
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-const USER_MSGS_KEY = 'context.userMessages';
-
-/** Verbatim user-authored messages (task + steers) across epochs. User messages are the ground truth for intent (Codex keeps them verbatim). */
+/**
+ * Verbatim user-authored messages (task + steers) across epochs. User messages are the ground truth for intent (Codex keeps them verbatim).
+ * The session records them as they enter the transcript (a steer may share a message with tool results or reminders);
+ * prompt-kind messages are a fallback for other SessionHandle implementations.
+ */
 export function collectUserMessages(session: SessionHandle, messages: readonly Message[]): string[] {
-  const saved = (session.state.get(USER_MSGS_KEY) as string[] | undefined) ?? [];
-  const fresh = messages.filter((m) => m.role === 'user' && (m.meta?.kind === 'prompt' || m.meta?.kind === 'steer')).map((m) => textOf(m.content));
+  const saved = (session.state.get(USER_MESSAGES_KEY) as string[] | undefined) ?? [];
+  const fresh = messages.filter((m) => m.role === 'user' && m.meta?.kind === 'prompt').map((m) => textOf(m.content));
   const all = [...saved];
   for (const f of fresh) if (!all.includes(f)) all.push(f);
-  session.state.set(USER_MSGS_KEY, all);
+  session.state.set(USER_MESSAGES_KEY, all);
   return all;
 }
 
@@ -232,6 +235,8 @@ export function summarizeHistory(opts: SummarizeOptions = {}): ContextStrategy {
         const seed = await buildSeed(session, state, { summary, rehydrateFiles: opts.rehydrateFiles ?? 3, maxFileTokens: opts.maxFileTokens });
         return { seed: [seed], reason: `summarized epoch ${state.epoch} (~${state.estimatedTokens} tokens)${state.force ? ` [${state.force}]` : ''}` };
       } catch (e) {
+        // An abort is not a summarizer failure: don't fall back to a transition the session will never use.
+        if (session.signal.aborted) throw e;
         failures++;
         session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'degraded', data: { kind: 'summarizer-failed', error: (e as Error).message, failures } });
         if (state.force || state.estimatedTokens >= t.hard) return fallback.maybeTransition({ ...state, force: state.force ?? 'hard-limit' }, session);
@@ -352,8 +357,8 @@ export function slidingWindow(opts: { keepTokens?: number; profile?: Partial<Con
         used += tk;
         cut--;
       }
-      // Start at a user message that doesn't answer a dropped tool call.
-      while (cut < msgs.length && !(msgs[cut].role === 'user' && !msgs[cut].content.some((p) => p.type === 'tool_result'))) cut++;
+      // Never start at tool results answering a dropped call; an assistant turn is fine (pure tool loops have no other user messages).
+      while (cut < msgs.length && msgs[cut].role === 'user' && msgs[cut].content.some((p) => p.type === 'tool_result')) cut++;
       const tail = msgs.slice(cut).map(stripThinking);
       const seed = await buildSeed(session, state, { heading: `Older context was dropped to fit the window (epoch ${state.epoch + 1}). The most recent turns follow. Re-read files before editing.` });
       if (tail.length && tail[0].role === 'user') {
@@ -413,6 +418,64 @@ export function escalatingContext(opts: EscalatingOptions = {}): { strategy: Con
     },
   };
   return { strategy, plugins: handoff ? [handoff.plugin] : [] };
+}
+
+// ---------------------------------------------------------------------------
+// Prompt-cache-aware timing
+// ---------------------------------------------------------------------------
+
+export interface CacheAwareOptions {
+  /**
+   * Prompt-cache lifetime. Anthropic's default cache entry lives 5 minutes from its last
+   * use (1 hour with the extended TTL); OpenAI's automatic cache is evicted after minutes of
+   * inactivity. Default 5 minutes.
+   */
+  ttlMs?: number;
+  /** Act early once the context reaches this share of the inner strategy's mask threshold. Default 0.5. */
+  earlyFraction?: number;
+  profile?: Partial<ContextProfile>;
+  /** Clock, for tests. */
+  now?: () => number;
+}
+
+/**
+ * Wrap a context strategy so that it spends its transitions when they are cheap.
+ *
+ * Every epoch transition rewrites the request prefix, so the next call pays to write a new
+ * cache entry (1.25x input price on Anthropic, 2x for the 1-hour TTL) instead of reading the
+ * old one (0.1x). While the cache is warm, compacting early throws that discount away. Once
+ * the cache has expired anyway (a long build or test run, a human approval, a slow local
+ * model), the prefix will be rewritten at full price on the next call whatever happens, so a
+ * reversible step (masking old tool results) costs nothing extra.
+ *
+ * When the gap since the previous request exceeds `ttlMs` and the context is past
+ * `earlyFraction` of the mask threshold, the inner strategy is asked to act as if the mask
+ * threshold had been reached. With a warm cache this wrapper changes nothing.
+ * Evidence on the economics: Anthropic prompt-caching pricing; the cache-TTL discussion in
+ * research/06. Treat the default fraction as a starting point to tune with an ablation.
+ */
+export function cacheAwareContext(inner: ContextStrategy, opts: CacheAwareOptions = {}): ContextStrategy & { stats: { early: number } } {
+  const ttl = opts.ttlMs ?? 5 * 60_000;
+  const now = opts.now ?? Date.now;
+  let last: number | undefined;
+  const stats = { early: 0 };
+  return {
+    name: `cache-aware(${inner.name})`,
+    stats,
+    async maybeTransition(state, session) {
+      const t = now();
+      const idle = last === undefined ? 0 : t - last;
+      last = t;
+      const coldByTime = idle > ttl;
+      if (state.force || !coldByTime) return inner.maybeTransition(state, session);
+      const mask = thresholds(contextProfile(session.model, state.contextWindow, opts.profile)).mask;
+      if (state.estimatedTokens < mask * (opts.earlyFraction ?? 0.5) || state.estimatedTokens >= mask) return inner.maybeTransition(state, session);
+      const r = await inner.maybeTransition({ ...state, estimatedTokens: mask }, session);
+      if (!r) return null;
+      stats.early++;
+      return { ...r, reason: `prompt cache already expired (idle ${Math.round(idle / 1000)} s > ${Math.round(ttl / 1000)} s TTL), so acting early: ${r.reason}` };
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

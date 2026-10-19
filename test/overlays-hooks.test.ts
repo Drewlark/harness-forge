@@ -422,7 +422,7 @@ test('_lib.mjs keeps prompt snippets and heuristics in sync with src/prompts and
   assert.equal(lib.DEFAULT_PROMPTS.impossibleExit, library.IMPOSSIBLE_EXIT.text);
   assert.equal(lib.DEFAULT_PROMPTS.antiRewardHacking, library.ANTI_REWARD_HACKING.text);
   assert.equal(lib.DEFAULT_PROMPTS.replan, library.REPLAN.text);
-  const commands = ['echo x > tests/a.test.ts', 'cat a | tee -a out.log', "sed -i '' 's/a/b/' src/x.ts", 'rm -rf build dist', 'mv a.txt b.txt', 'git checkout -- tests/', 'npm test 2>/dev/null', 'ls -la'];
+  const commands = ['echo x > tests/a.test.ts', 'cat a | tee -a out.log', "sed -i '' 's/a/b/' src/x.ts", 'rm -rf build dist', 'mv a.txt b.txt', 'git checkout -- tests/', 'npm test 2>/dev/null', 'ls -la', 'echo x &> t', 'make 2> e.log', "echo x > 'a b'", 'tee -a a b', 'sed -i.bak s/a/b/ x y', 'install -m 644 a b', 'dd if=x of=y', 'tar xzf p.tgz -C d', 'unzip p.zip -d d', 'rsync -a s/ d/'];
   for (const c of commands) assert.deepEqual(lib.shellWriteTargets(c), shellWriteTargets(c), c);
   const texts = ['Would you like me to continue?', 'Let me know if that works.', 'Done: 12 tests pass.', 'It should work now.', 'I believe this is fixed.'];
   for (const t of texts) {

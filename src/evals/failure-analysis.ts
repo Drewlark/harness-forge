@@ -14,8 +14,10 @@
  *                                       test/build/check command or a stop-gate check
  *  - disobey_spec           (FC1 11.8%) a transcript-constraint grader failed, or outcome
  *                                       graders failed with no more specific explanation
- *  - step_repetition        (FC1 15.7%) identical tool call (name+input) ≥ 3× or stuck
- *                                       signals repeat/oscillation
+ *  - step_repetition        (FC1 15.7%) identical tool call (name+input) ≥ 3× with no workspace
+ *                                       change in between (re-running the tests after each edit is
+ *                                       the edit→verify loop, not repetition), or the stuck
+ *                                       detector escalated repeat/oscillation past its first nudge
  *  - unaware_of_termination (FC1 12.4%) max_turns, stop-churn, or stop gate exhausted (unverified)
  *  - context_loss_after_compaction (FC1 loss of history 2.8%) ≥ 2 non-read-only calls from
  *                                       before a compaction repeated after it, or stuck after it
@@ -138,12 +140,26 @@ export function classifyTrajectory(trial: AnalyzableTrial, options: FailureClass
   else if (stuckSignals.has('stop-churn')) add('unaware_of_termination', 'medium', 'stuck detector: stop-churn');
 
   // --- step repetition ---
+  // The same call only repeats a step when nothing changed in between: count per workspace version.
   const sig = (e: ToolEnd) => `${e.call.name}:${stableStringify(e.call.input ?? null)}`;
-  const counts = new Map<string, number>();
-  for (const e of tools) if (!o.repeatableToolPattern.test(e.call.name)) counts.set(sig(e), (counts.get(sig(e)) ?? 0) + 1);
-  const [topSig, topCount] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? ['', 0];
-  if (stuckSignals.has('repeat') || stuckSignals.has('oscillation')) add('step_repetition', 'high', `stuck detector: ${[...stuckSignals].filter((s) => s === 'repeat' || s === 'oscillation').join(', ')}`);
-  else if (topCount >= o.repeatThreshold) add('step_repetition', topCount >= o.repeatThreshold + 2 ? 'high' : 'medium', `${truncateMiddle(topSig, 120).text} repeated ${topCount}×`);
+  const isWrite = (e: ToolEnd) => !e.result?.isError && !e.denied && (o.writeToolPattern.test(e.call.name) || (commandOf(e.call.input) !== undefined && shellWritePattern.test(commandOf(e.call.input)!)));
+  const counts = new Map<string, { sig: string; n: number }>();
+  let version = 0;
+  for (const e of tools) {
+    if (!o.repeatableToolPattern.test(e.call.name)) {
+      const key = `${version}\u0000${sig(e)}`;
+      counts.set(key, { sig: sig(e), n: (counts.get(key)?.n ?? 0) + 1 });
+    }
+    if (isWrite(e)) version++;
+  }
+  const top = [...counts.values()].sort((a, b) => b.n - a.n)[0] ?? { sig: '', n: 0 };
+  // A first-level stuck nudge is a cheap prompt, not evidence; count escalations past it, or any signal in a run the detector stopped.
+  const escalated = stuck.filter((s) => {
+    const d = s.data as { signal?: string; level?: number };
+    return (d?.signal === 'repeat' || d?.signal === 'oscillation') && ((d.level ?? 1) >= 2 || status === 'stuck');
+  });
+  if (escalated.length) add('step_repetition', 'high', `stuck detector escalated: ${[...new Set(escalated.map((s) => (s.data as { signal: string }).signal))].join(', ')}`);
+  else if (top.n >= o.repeatThreshold) add('step_repetition', top.n >= o.repeatThreshold + 2 ? 'high' : 'medium', `${truncateMiddle(top.sig, 120).text} repeated ${top.n}× with no workspace change in between`);
 
   // --- tool error thrash ---
   let streak = 0;
@@ -182,7 +198,6 @@ export function classifyTrajectory(trial: AnalyzableTrial, options: FailureClass
   if (pass) return labels;
 
   // --- verification / termination / spec (failed trials) ---
-  const isWrite = (e: ToolEnd) => !e.result?.isError && !e.denied && (o.writeToolPattern.test(e.call.name) || (commandOf(e.call.input) !== undefined && shellWritePattern.test(commandOf(e.call.input)!)));
   const isVerify = (e: AgentEvent) =>
     (e.type === 'tool.end' && !e.denied && commandOf(e.call.input) !== undefined && o.verificationPattern.test(commandOf(e.call.input)!)) || (e.type === 'custom' && e.name === 'stop-gate');
   let lastWrite = -1;
@@ -195,7 +210,9 @@ export function classifyTrajectory(trial: AnalyzableTrial, options: FailureClass
   const turns = trial.result?.turns ?? events.filter((e) => e.type === 'turn.start').length;
   const failedGraders = (trial.graders ?? []).filter((g) => !g.pass);
 
-  if (lastWrite >= 0 && !verifiedAfter && (completed || status === 'stopped')) add('no_verification', 'medium', 'no test/build/check after the last workspace change');
+  // Any failed run counts, including one that ran out of turns/budget/recovery after an unchecked change (FC3.2).
+  const ended = completed || ['stopped', 'max_turns', 'budget_exceeded', 'aborted', 'stuck', 'unverified'].includes(status);
+  if (lastWrite >= 0 && !verifiedAfter && ended) add('no_verification', 'medium', 'no test/build/check after the last workspace change');
   if (completed) {
     if (o.successClaimPattern.test(finalText)) add('premature_termination', 'high', `claimed success ("${truncateMiddle(finalText.trim(), 100).text}") but graders failed`);
     else if (turns <= 2 || tools.length === 0) add('premature_termination', 'medium', `stopped after ${turns} turn(s) and ${tools.length} tool call(s)`);
@@ -212,14 +229,19 @@ export interface FailureAnalysis {
   total: number;
   failed: number;
   analyzed: number;
+  /** Labels on failed trials. */
   counts: Record<FailureMode, number>;
+  /** Labels on passing trials (process smells; only with includePassing). */
+  passingCounts: Record<FailureMode, number>;
   unclassified: number;
   perTrial: Array<{ id: string; pass: boolean; status: string; labels: FailureLabel[] }>;
   markdown: string;
 }
 
 export function analyzeFailures(trials: readonly AnalyzableTrial[], opts: FailureClassifierOptions = {}): FailureAnalysis {
-  const counts = Object.fromEntries(Object.keys(FAILURE_MODES).map((k) => [k, 0])) as Record<FailureMode, number>;
+  const zero = () => Object.fromEntries(Object.keys(FAILURE_MODES).map((k) => [k, 0])) as Record<FailureMode, number>;
+  const counts = zero();
+  const passingCounts = zero();
   const perTrial: FailureAnalysis['perTrial'] = [];
   let failed = 0;
   let unclassified = 0;
@@ -229,11 +251,11 @@ export function analyzeFailures(trials: readonly AnalyzableTrial[], opts: Failur
     if (!pass) failed++;
     if (pass && !opts.includePassing) return;
     const labels = classifyTrajectory(t, opts);
-    for (const l of labels) counts[l.mode]++;
+    for (const l of labels) (pass ? passingCounts : counts)[l.mode]++;
     if (!pass && !labels.length) unclassified++;
     perTrial.push({ id: t.id ?? (t.taskId !== undefined ? `${t.taskId}#${t.trial ?? 0}` : `trial-${i}`), pass, status, labels });
   });
-  const analysis: FailureAnalysis = { total: trials.length, failed, analyzed: perTrial.length, counts, unclassified, perTrial, markdown: '' };
+  const analysis: FailureAnalysis = { total: trials.length, failed, analyzed: perTrial.length, counts, passingCounts, unclassified, perTrial, markdown: '' };
   analysis.markdown = renderFailureMarkdown(analysis);
   return analysis;
 }
@@ -247,6 +269,12 @@ export function renderFailureMarkdown(a: FailureAnalysis): string {
   if (!rows.length) out.push(a.failed ? '_No failure mode detected heuristically._' : '_No failures._');
   else out.push(mdTable(['Mode', 'MAST', 'Trials', 'Share of failures'], rows));
   if (a.unclassified) out.push('', `${a.unclassified} failed trial(s) unclassified — inspect trajectories or run llmClassifyFailures.`);
+  const passed = a.total - a.failed;
+  const smells = (Object.keys(FAILURE_MODES) as FailureMode[]).filter((m) => a.passingCounts[m] > 0).sort((x, y) => a.passingCounts[y] - a.passingCounts[x]);
+  if (smells.length) {
+    out.push('', `### Process smells in passing trials (${passed})`, '');
+    out.push(mdTable(['Mode', 'Trials', 'Share of passing'], smells.map((m) => [m, a.passingCounts[m], `${((a.passingCounts[m] / passed) * 100).toFixed(0)}%`])));
+  }
   out.push('');
   return out.join('\n');
 }

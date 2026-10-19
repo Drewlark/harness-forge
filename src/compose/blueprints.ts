@@ -13,6 +13,10 @@ export interface BlueprintParams {
   provider?: HarnessSpec['model']['provider'];
   baseURL?: string;
   apiKeyEnv?: string;
+  /** Served context window for openai-compatible models (see HarnessSpec model.contextWindow). */
+  contextWindow?: number;
+  /** Per-call model timeout (see HarnessSpec model.callTimeoutMs). */
+  callTimeoutMs?: number;
   utilityModel?: string;
   effort?: Effort;
   cwd?: string;
@@ -53,6 +57,8 @@ function model(p: BlueprintParams, fallbackEffort?: Effort): HarnessSpec['model'
     model: p.model ?? DEFAULT_MODEL,
     baseURL: p.baseURL,
     apiKeyEnv: p.apiKeyEnv,
+    contextWindow: p.contextWindow,
+    callTimeoutMs: p.callTimeoutMs,
     // Side calls (judges, approvers, summaries) use the main model unless a cheaper utility model is chosen explicitly.
     utilityModel: p.utilityModel,
     effort: p.effort ?? fallbackEffort,
@@ -61,6 +67,30 @@ function model(p: BlueprintParams, fallbackEffort?: Effort): HarnessSpec['model'
 
 function commandVerifiers(p: BlueprintParams): VerifierSpec[] {
   return (p.verify ?? []).map((command, i) => ({ name: `check${i + 1}`, command }));
+}
+
+const SCRIPT_EXT = /\.(?:[cm]?[jt]sx?|py|rb|sh|bash|zsh|go|rs|php|pl|lua|exs?|java|kt|swift)$/;
+
+/**
+ * Workspace files and globs named in the verify commands (e.g. `node test.mjs`,
+ * `pytest tests/test_api.py`, `node --test 'spec/**'`). They are verification
+ * assets, so they get protected even when they miss the blueprint's default test
+ * globs. Absolute paths, URLs and option flags are ignored.
+ */
+export function verifyAssets(verify: string[] = []): string[] {
+  const out = new Set<string>();
+  for (const command of verify) {
+    for (const raw of command.split(/\s+|&&|\|\||;|\|/)) {
+      const tok = raw.replace(/^['"]|['"]$/g, '').replace(/^\.\//, '');
+      if (!tok || tok.startsWith('-') || tok.startsWith('/') || tok.includes('://') || tok.includes('$') || tok.includes('=')) continue;
+      if (/[*?]/.test(tok) || SCRIPT_EXT.test(tok)) out.add(tok);
+    }
+  }
+  return [...out];
+}
+
+function protect(p: BlueprintParams, defaults: string[]): string[] {
+  return p.protect ?? [...new Set([...defaults, ...verifyAssets(p.verify)])];
 }
 
 function limits(p: BlueprintParams, d: { cost: number; minutes: number; turns: number }): HarnessSpec['limits'] {
@@ -119,7 +149,7 @@ export const BLUEPRINTS: Blueprint[] = [
         { use: 'autonomy/goal' },
         { use: 'autonomy/auto-continue' },
         { use: 'autonomy/stuck-detector', with: { ladder: 'default' } },
-        { use: 'autonomy/protected-paths', with: { patterns: p.protect ?? ['tests/**', '**/*.test.*', '**/*_test.*', '**/test_*.py', '.github/**', '.harness/**'] } },
+        { use: 'autonomy/protected-paths', with: { patterns: protect(p, ['tests/**', '**/*.test.*', '**/*_test.*', '**/test_*.py', '.github/**', '.harness/**']) } },
         { use: 'autonomy/operator-controls' },
         { use: 'autonomy/git-checkpoints', with: { on: ['stop', 'compact'] } },
         { use: 'context/artifact-tracker' },
@@ -159,7 +189,7 @@ export const BLUEPRINTS: Blueprint[] = [
           { use: 'autonomy/auto-continue' },
           { use: 'autonomy/stop-gate', with: { verifiers: verifiers.map((v) => v.name), maxBlocks: 6 } },
           { use: 'autonomy/stuck-detector', with: { ladder: 'strict' } },
-          { use: 'autonomy/protected-paths', with: { patterns: p.protect ?? ['tests/**', '**/*.test.*', '.harness/**'] } },
+          { use: 'autonomy/protected-paths', with: { patterns: protect(p, ['tests/**', '**/*.test.*', '.harness/**']) } },
           { use: 'context/artifact-tracker' },
         { use: 'telemetry/run-report' },
           ...notifyRef(p),
@@ -198,7 +228,7 @@ export const BLUEPRINTS: Blueprint[] = [
         name: 'bugfix-repro',
         blueprint: 'bugfix-repro',
         system: 'You fix bugs rigorously. First reproduce the bug with a minimal failing check (a new test file or a script under repro/). Then fix the root cause, not the symptom. Finally prove the reproduction passes and existing checks still pass. New tests are welcome; do not modify existing tests.',
-        components: base.components.map((c) => (c.use === 'autonomy/protected-paths' ? { ...c, with: { patterns: p.protect ?? ['tests/**/*', '**/*.test.*'], reason: 'Existing tests are the spec. Add new test files for the reproduction instead of editing existing ones.' } } : c)),
+        components: base.components.map((c) => (c.use === 'autonomy/protected-paths' ? { ...c, with: { patterns: protect(p, ['tests/**/*', '**/*.test.*']), reason: 'Existing tests are the spec. Add new test files for the reproduction instead of editing existing ones.' } } : c)),
       };
     },
   },

@@ -15,7 +15,7 @@
  */
 import type { BlueprintParams } from './blueprints.ts';
 import { getBlueprint } from './blueprints.ts';
-import type { HarnessSpec } from './spec.ts';
+import type { HarnessSpec, SpecPatch } from './spec.ts';
 import { mergeSpec } from './spec.ts';
 
 export interface TaskHints {
@@ -44,7 +44,7 @@ export interface TaskHints {
 export interface Recommendation {
   blueprint: string;
   params: BlueprintParams;
-  patches: Array<{ why: string; patch: Partial<HarnessSpec> }>;
+  patches: Array<{ why: string; patch: SpecPatch }>;
   rationale: string[];
   alternatives: Array<{ blueprint: string; when: string }>;
   warnings: string[];
@@ -120,13 +120,15 @@ export function recommendHarness(task: string, hints: TaskHints = {}, params: Bl
   if (hints.metricCommand) p.verify = [hints.metricCommand];
   if (hints.planFile) p.planFile = hints.planFile;
 
+  // Patches merge into the blueprint's permissions; a read-only (plan-mode) blueprint stays in plan mode.
+  const basePermissions = getBlueprint(blueprint).build(p).permissions;
   if (hints.humanAvailable) {
-    patches.push({ why: 'A human can answer questions, so route "ask" decisions and clarifying questions to them.', patch: { permissions: { mode: 'interactive' } } });
+    if (basePermissions?.mode !== 'plan') patches.push({ why: 'A human can answer questions, so route "ask" decisions and clarifying questions to them.', patch: { permissions: { mode: 'interactive' } } });
   } else {
     rationale.push('No human in the loop: auto-continue nudges, deny-and-continue approvals, and explicit blocked/impossible exits replace human nudges.');
   }
   if (hints.highRisk) {
-    patches.push({ why: 'High-risk actions: use a reasoning-blind model approver for "ask" decisions and a sandbox with network off.', patch: { permissions: { mode: 'autonomous', approver: 'model' }, environment: { kind: 'auto', network: 'none' } } });
+    patches.push({ why: 'High-risk actions: use a reasoning-blind model approver for "ask" decisions and a sandbox with network off.', patch: { permissions: basePermissions ? { approver: 'model' } : { mode: 'autonomous', approver: 'model' }, environment: { kind: 'auto', network: 'none' } } });
     warnings.push('For irreversible external actions, prefer defer-and-notify (human approval later) over any automatic approval.');
   }
   if (hints.untrustedInputs) {

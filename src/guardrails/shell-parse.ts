@@ -159,6 +159,8 @@ function readWord(src: string, start: number, errors: string[], inTest: boolean)
 
   while (i < n) {
     const c = src[i];
+    // `[[ … ]]&& cmd`: a closing `]]` ends the word before a glued operator so test mode ends.
+    if (inTest && i === start + 2 && src.startsWith(']]', start) && w.value === ']]' && META.includes(c)) break;
     if (stops.includes(c)) {
       if (!inTest && i === start && (c === '<' || c === '>') && src[i + 1] === '(') {
         const e = scanParens(src, i + 2);

@@ -49,6 +49,7 @@ No API key? These examples use a scripted model:
 - `node examples/02-custom-component.ts`: writing a component
 - `node examples/04-orchestrator-workers.ts`: fan-out
 - `node examples/05-ablation.ts`: measuring whether each component improves results enough to justify its cost
+- `node examples/06-judge-audit.ts`: auditing an LLM judge for position bias, rotation instability, intransitivity and agreement with a reference (set `JUDGE_BASE_URL`/`JUDGE_MODEL` to audit a real model)
 
 ### Let a model design the harness
 ```bash
@@ -62,7 +63,8 @@ The designer starts from the heuristic recommendation, then refines the spec aga
 ```bash
 hforge eval examples/eval-suite --spec minimal --spec autonomous-coding --verify "node test_local.mjs" --trials 3
 ```
-The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results are recorded in [`docs/VALIDATION.md`](docs/VALIDATION.md).
+The report covers paired statistics (pass@1 CI, pass^k, sign test), cost per success and the Pareto frontier.
+Before trusting a suite, check it: `hforge check-suite <dir>` runs a no-op agent (every task must fail) and each task's reference solution (every task must pass), so broken graders don't show up as model results. [`examples/js-maintenance-suite`](examples/js-maintenance-suite) is an 8-task suite with hidden tests used for the local-model runs in the validation log. `optimizeHarness` (in `src/evals/optimizer.ts`) iterates spec patches from failure traces and gates changes on a holdout set. Live results are recorded in [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ### Overnight backlog
 ```bash
@@ -113,10 +115,16 @@ const result = await session.run('Make the test suite pass without modifying tes
 - a `/forge` command
 - a `harness-architect` subagent
 
-To use it in a project, either install the plugin or symlink the skill:
+To install the plugin (skill, command and subagent), add this repo as a marketplace:
+```bash
+claude plugin marketplace add Drewlark/harness-forge
+claude plugin install harness-forge@harness-forge
+```
+Or symlink just the skill into a project:
 ```bash
 mkdir -p .claude/skills && ln -s /path/to/harness-forge/plugin/skills/harness-forge .claude/skills/harness-forge
 ```
+The skill runs the CLI through `plugin/skills/harness-forge/scripts/hforge`, which finds the toolkit in this order: `$HARNESS_FORGE_ROOT`, the checkout the skill lives in, the marketplace clone, then `~/harness-forge`. A plugin install copies only `plugin/`, so the launcher uses the marketplace clone. Run `npm install` in whichever checkout it finds if you want the provider SDKs; `hforge --root` prints the path.
 Then ask: *"Design a harness to migrate our API handlers to the new router overnight"*, or run `/forge <task>`.
 
 ## Blueprints
@@ -143,6 +151,12 @@ A blueprint is a starting spec for one kind of task. They fall into two groups, 
 | `code-review` | fresh-context skeptic | reviewing agent changes |
 
 `hforge recommend` maps a task description to a blueprint. When a task mixes research verbs with a request for code changes ("analyze the crash and fix it", "understand the parser and refactor it"), the code-changing blueprint wins, because a read-only harness cannot complete the task. The `--read-only` hint overrides this and the recommendation warns when it does. The recommendation is a first guess to check with `hforge describe`, not a verdict.
+
+## Validation
+
+- [`docs/VALIDATION.md`](docs/VALIDATION.md): what has been verified, and how, from scripted tests to unattended live runs.
+- [`docs/AUDIT.md`](docs/AUDIT.md): an adversarial audit in which reviewers had to prove each bug with a failing test before it was fixed. It found 70 bugs, including a sandbox escape and several ways to finish without passing verification.
+- [`docs/LOCAL-MODELS.md`](docs/LOCAL-MODELS.md): running harnesses on Ollama, LM Studio and llama.cpp, with numbers measured on an M6 Mac mini.
 
 ## Concepts
 

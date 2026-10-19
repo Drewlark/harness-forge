@@ -84,20 +84,22 @@ export interface DenialCounterOptions {
 }
 
 function withDenialCounters(inner: PermissionResolver, opts: DenialCounterOptions): PermissionResolver {
-  let consecutive = 0;
-  let total = 0;
+  // Per session: a resolver shared by several sessions (outer-loop episodes, subagents) must not carry denials over.
+  const counts = new WeakMap<SessionHandle, { consecutive: number; total: number }>();
   const maxC = opts.maxConsecutive ?? 3;
   const maxT = opts.maxTotal ?? 20;
   return async (call, reason, session) => {
+    let c = counts.get(session);
+    if (!c) counts.set(session, (c = { consecutive: 0, total: 0 }));
     const v = await inner(call, reason, session);
     if (v.decision === 'allow') {
-      consecutive = 0;
+      c.consecutive = 0;
       return v;
     }
-    consecutive++;
-    total++;
-    if (consecutive >= maxC || total >= maxT) {
-      const why = `permission denials escalated (${consecutive} consecutive, ${total} total); last: ${call.name}: ${v.reason ?? reason}`;
+    c.consecutive++;
+    c.total++;
+    if (c.consecutive >= maxC || c.total >= maxT) {
+      const why = `permission denials escalated (${c.consecutive} consecutive, ${c.total} total); last: ${call.name}: ${v.reason ?? reason}`;
       if (opts.onEscalate) opts.onEscalate(session, why);
       else {
         session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'notify', data: { level: 'needs_human', message: why } });

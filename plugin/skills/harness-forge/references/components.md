@@ -350,7 +350,7 @@ Generous exponential-backoff retries for 429/529/5xx/network errors and a hard p
 - **Overhead:** none
 - **Options:**
   - `maxAttempts`: default 8
-  - `callTimeoutMs`: default 15 min
+  - `callTimeoutMs`: default spec model.callTimeoutMs, else 15 min
 
 ## telemetry
 

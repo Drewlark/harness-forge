@@ -27,7 +27,9 @@
  *                             reward.json ({reward} or mean of numeric values); pass when
  *                             reward ≥ 1 (configurable). Without a reward file, exit 0 passes.
  *                             Absolute Harbor paths (/logs, /tests, /app) are NOT remapped.
- *   <task>/solution/solve.sh  optional — reference solution kept in metadata.solution
+ *   <task>/solution/solve.sh  optional — reference solution kept in metadata.solution; the whole
+ *                             solution/ directory (helper files solve.sh copies from
+ *                             "$(dirname "$0")") in metadata.solutionFiles. `checkSuite` runs it.
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -102,6 +104,11 @@ export function harborTestGrader(opts: HarborTestGraderOptions): Grader {
     kind: 'outcome',
     async verify({ env, signal }) {
       const t = Date.now();
+      // The agent had write access to the workspace: drop anything it planted (reward files, conftest.py, …).
+      for (const dir of [testsDir, logsDir]) {
+        if (env.deleteFile) await env.deleteFile(dir);
+        else await env.exec(`rm -rf -- ${JSON.stringify(dir)}`, { timeoutMs: 60_000, signal });
+      }
       for (const [rel, content] of Object.entries(opts.tests)) await env.writeFile(`${testsDir}/${rel}`, content);
       await env.writeFile(`${logsDir}/verifier/.keep`, '');
       const vars = { LOGS_DIR: env.resolve(logsDir), VERIFIER_DIR: env.resolve(`${logsDir}/verifier`), TESTS_DIR: env.resolve(testsDir), WORKSPACE: env.cwd };
@@ -140,9 +147,16 @@ export function harborTestGrader(opts: HarborTestGraderOptions): Grader {
 export function parseSimpleToml(text: string): Record<string, any> {
   const root: Record<string, any> = {};
   let cur = root;
+  let pending = '';
   for (const raw of text.split('\n')) {
-    const line = stripComment(raw).trim();
+    // Multi-line arrays: accumulate lines until the brackets balance.
+    const line = `${pending}${pending ? ' ' : ''}${stripComment(raw).trim()}`.trim();
     if (!line) continue;
+    if (/^[A-Za-z0-9_\-."]+\s*=\s*\[/.test(line) && bracketDepth(line) > 0) {
+      pending = line;
+      continue;
+    }
+    pending = '';
     const sec = line.match(/^\[\s*([^\]]+?)\s*\]$/);
     if (sec) {
       cur = root;
@@ -153,6 +167,19 @@ export function parseSimpleToml(text: string): Record<string, any> {
     if (kv) cur[kv[1].replace(/^"|"$/g, '')] = parseTomlValue(kv[2].trim());
   }
   return root;
+}
+
+function bracketDepth(line: string): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (const ch of line) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '[') depth++;
+    else if (ch === ']') depth--;
+  }
+  return depth;
 }
 
 function stripComment(line: string): string {
@@ -249,6 +276,7 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
   if (!graders.length) throw new Error(`task ${dir} has no tests/test.sh and no graders were provided`);
   const solutionPath = path.join(dir, 'solution', 'solve.sh');
   const solution = (await isFile(solutionPath)) ? await readFile(solutionPath, 'utf8') : undefined;
+  const solutionFiles = solution !== undefined ? await readTree(path.join(dir, 'solution')) : undefined;
   const tagsRaw = toml.metadata?.tags ?? toml.task?.tags;
   const tags = Array.isArray(tagsRaw) ? tagsRaw.map(String) : undefined;
   const dockerfile = path.join(dir, 'environment', 'Dockerfile');
@@ -263,7 +291,7 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
     metadata: {
       source: path.resolve(dir),
       ...(toml.metadata ? { harbor: toml.metadata } : {}),
-      ...(solution !== undefined ? { solution } : {}),
+      ...(solution !== undefined ? { solution, solutionFiles } : {}),
       ...((await isFile(dockerfile)) ? { dockerfile } : {}),
     },
   };
@@ -273,7 +301,8 @@ export async function loadTaskDir(dir: string, opts: LoadTaskDirOptions = {}): P
 export async function loadSuiteDir(dir: string, opts: LoadTaskDirOptions & { name?: string } = {}): Promise<EvalSuite> {
   const entries = await readdir(dir, { withFileTypes: true });
   const tasks: EvalTask[] = [];
-  for (const e of entries.filter((x) => x.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+  // Symlinked task directories count too; the instruction.md check below follows the link.
+  for (const e of entries.filter((x) => x.isDirectory() || x.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name))) {
     const sub = path.join(dir, e.name);
     if (await isFile(path.join(sub, 'instruction.md'))) tasks.push(await loadTaskDir(sub, opts));
   }

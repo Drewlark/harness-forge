@@ -45,7 +45,8 @@ export function commandVerifier(opts: {
   cwd?: string;
   timeoutMs?: number;
   /** Default: exit code 0. */
-  passWhen?: (r: { exitCode: number; stdout: string; stderr: string }) => boolean;
+  /** Never consulted for a command killed by its timeout: an unfinished check cannot pass. */
+  passWhen?: (r: { exitCode: number; stdout: string; stderr: string; timedOut?: boolean }) => boolean;
   /** Extract a 0..1 score from output, e.g. parse "12 passed, 3 failed". */
   score?: (r: { exitCode: number; stdout: string; stderr: string }) => number | undefined;
   feedbackChars?: number;
@@ -58,14 +59,14 @@ export function commandVerifier(opts: {
     async verify({ env, signal }) {
       const t = Date.now();
       const r = await env.exec(opts.command, { cwd: opts.cwd, timeoutMs: opts.timeoutMs ?? 600_000, signal });
-      const pass = opts.passWhen ? opts.passWhen(r) : r.exitCode === 0 && !r.timedOut;
+      const pass = !r.timedOut && (opts.passWhen ? opts.passWhen(r) : r.exitCode === 0);
       const out = truncateMiddle(`${r.stdout}\n${r.stderr}`.trim(), opts.feedbackChars ?? 6000, 'of output omitted').text;
       return {
         name,
         pass,
         score: opts.score?.(r) ?? (pass ? 1 : 0),
         feedback: pass ? `\`${opts.command}\` passed.` : `\`${opts.command}\` failed (exit ${r.exitCode}${r.timedOut ? ', timed out' : ''}).${opts.hint ? ` ${opts.hint}` : ''}\n${out}`,
-        details: { exitCode: r.exitCode },
+        details: { exitCode: r.exitCode, timedOut: r.timedOut },
         durationMs: Date.now() - t,
       };
     },

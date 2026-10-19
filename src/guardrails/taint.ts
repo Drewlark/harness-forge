@@ -97,6 +97,15 @@ export type CallCapabilities = Partial<Record<Capability, string>>;
 
 const anyMatch = (patterns: string[] | undefined, name: string) => (patterns ?? []).some((p) => matchTool(p, name));
 
+/** The glob-free head of a glob word (`~/.aws/*` → `~/.aws`, `$HOME/.ssh/id_*` → `$HOME/.ssh/id_`), or nothing. */
+function globHead(word: string): string[] {
+  const i = word.search(/[*?[]/);
+  if (i < 0) return [];
+  const head = word.slice(0, i).replace(/[./]+$/, '');
+  if (!head || /`|\$(?!\{?HOME\b)/.test(head)) return []; // only $HOME expands statically
+  return [head];
+}
+
 /** Which capabilities would this call add, and why? `result` refines [A] after execution. */
 export function classifyCall(call: Pick<ToolCallInfo, 'name' | 'input' | 'tool'>, opts: RuleOfTwoOptions, ctx: { cwd: string; home: string; resolve?: (p: string) => string }, result?: ToolResult): CallCapabilities {
   const out: CallCapabilities = {};
@@ -118,7 +127,9 @@ export function classifyCall(call: Pick<ToolCallInfo, 'name' | 'input' | 'tool'>
     const a = analyzeShellCached(input.command, { cwd: ctx.cwd, home: ctx.home });
     const labels = new Set(a.labels);
     if (!anyMatch(opts.trustedTools, call.name) && a.findings.some((f) => UNTRUSTED_FINDINGS.has(f.id))) out.untrustedInput = `${call.name}: ${a.programs.join(', ')} (network)`;
-    const touched = [...a.readTargets, ...a.writeTargets, ...a.subcommands.flatMap((s) => s.argv.slice(1))].filter((t) => !t.startsWith('-') && !/[$`*?]/.test(t));
+    const words = [...a.readTargets, ...a.writeTargets, ...a.subcommands.flatMap((s) => s.argv.slice(1))].filter((t) => !t.startsWith('-'));
+    // A glob names a directory's contents (`cat ~/.aws/*`): test its literal head instead of dropping it.
+    const touched = [...words.filter((t) => !/[$`*?[]/.test(t)), ...words.flatMap(globHead)];
     const hit = touched.find(isSensitivePath);
     if (hit) out.sensitiveAccess = `${call.name}: ${hit}`;
     else if (labels.has('credentialAccess')) out.sensitiveAccess = `${call.name}: credential access`;

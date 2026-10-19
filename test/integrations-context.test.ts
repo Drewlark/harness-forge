@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFrontmatter, stringifyFrontmatter, asStringList } from '../src/integrations/frontmatter.ts';
+import { parseFrontmatter, parseYamlSubset, stringifyFrontmatter, asStringList } from '../src/integrations/frontmatter.ts';
 import { globToRegExp, jailPath, matchGlob } from '../src/integrations/util.ts';
 import { loadSkills, renderSkillListing, skillsPlugin } from '../src/integrations/skills.ts';
 import { expandImports, findProjectRoot, instructionsPlugin, loadInstructions, stripHtmlComments } from '../src/integrations/instructions.ts';
@@ -378,4 +378,114 @@ test('anthropicMemoryToolHandler: memory_20250818 commands, path validation, ind
     },
   ]);
   assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), tools: [tool] }, 'go')).status, 'completed');
+});
+
+test('frontmatter: comments after quoted scalars are stripped', () => {
+  const r = parseFrontmatter('---\nname: "pdf-tools"   # skill id\ndescription: \'Fill PDFs\' # short\nhash: "a # b" # c\n---\nbody');
+  assert.deepEqual(r.data, { name: 'pdf-tools', description: 'Fill PDFs', hash: 'a # b' });
+});
+
+test('skills: symlinked skill directories and SKILL.md files are discovered; symlink cycles terminate', () => {
+  const base = path.join(root, 'sk-links');
+  write('sk-links/real/linked-dir/SKILL.md', '---\nname: linked-dir\ndescription: does x\n---\nbody');
+  write('sk-links/skills/linked-file/real.md', '---\nname: linked-file\ndescription: does y\n---\nbody');
+  fs.symlinkSync(path.join(base, 'real', 'linked-dir'), path.join(base, 'skills', 'linked-dir'));
+  fs.symlinkSync(path.join(base, 'skills', 'linked-file', 'real.md'), path.join(base, 'skills', 'linked-file', 'SKILL.md'));
+  fs.symlinkSync(path.join(base, 'skills'), path.join(base, 'skills', 'loop'));
+  const { skills, warnings } = loadSkills(path.join(base, 'skills'), { maxDepth: 6 });
+  assert.deepEqual(skills.map((s) => s.name).sort(), ['linked-dir', 'linked-file']);
+  assert.deepEqual(warnings, []);
+});
+
+test('memoryPlugin readOnly is enforced with commandSet anthropic', async () => {
+  const dir = path.join(root, 'mem-ro');
+  write('mem-ro/a.md', 'keep');
+  const plugin = memoryPlugin({ dir, readOnly: true, commandSet: 'anthropic' });
+  const tool = plugin.tools![0];
+  assert.equal(tool.annotations?.readOnly, true);
+  assert.deepEqual((tool.inputSchema as any).properties.command.enum, ['view']);
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'memory', input: { command: 'view', path: '/memories/a.md' } }, { name: 'memory', input: { command: 'create', path: '/memories/b.md', file_text: 'x' } }, { name: 'memory', input: { command: 'delete', path: '/memories/a.md' } }] },
+    (req) => {
+      const [view, create, del] = lastToolResults(req);
+      assert.match(String(view.content), /1\tkeep/);
+      assert.equal(create.isError, true);
+      assert.equal(del.isError, true);
+      return { text: 'done' };
+    },
+  ]);
+  assert.equal((await runAgent({ provider, model: 't', env: new MemoryEnvironment(), plugins: [plugin] }, 'go')).status, 'completed');
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['a.md']);
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), 'keep');
+});
+
+test('anthropicMemoryToolHandler: str_replace/insert write exactly the edited text (frontmatter untouched)', async () => {
+  const dir = path.join(root, 'mem-exact');
+  const h = anthropicMemoryToolHandler(dir);
+  const fm = '---\nname: a\n# keep this comment\ntags: [x, y]\n---\n';
+  await h.execute({ command: 'create', path: '/memories/a.md', file_text: `${fm}L1 foo\nL2\n` });
+  await h.execute({ command: 'str_replace', path: '/memories/a.md', old_str: 'foo', new_str: 'bar' });
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), `${fm}L1 bar\nL2\n`);
+  // Line 6 is "L1 bar" as the model last viewed it; inserting after it must land right below.
+  await h.execute({ command: 'insert', path: '/memories/a.md', insert_line: 6, insert_text: 'X' });
+  assert.equal(fs.readFileSync(path.join(dir, 'a.md'), 'utf8'), `${fm}L1 bar\nX\nL2\n`);
+});
+test('integrations globToRegExp: malformed classes and braces compile instead of throwing', () => {
+  assert.ok(globToRegExp('[b-/]x').test('/x'), 'a descending range is literal members');
+  assert.ok(globToRegExp('[b-/]x').test('-x'));
+  assert.ok(!globToRegExp('[b-/]x').test('cx'));
+  assert.ok(globToRegExp('[abc').test('[abc'), 'an unterminated [ is literal');
+  assert.ok(globToRegExp('{a,b').test('{a,b'), 'an unterminated { is literal');
+  assert.ok(globToRegExp('[]]').test(']'), 'a leading ] is a member');
+  assert.ok(!globToRegExp('[!]a]').test('a'));
+  assert.ok(globToRegExp('[!]a]').test('x'));
+  // control
+  assert.ok(globToRegExp('a{b,c}').test('ac'));
+  assert.ok(globToRegExp('[!ab]x').test('cx'));
+  assert.ok(!globToRegExp('[a-z].md').test('1.md'));
+});
+
+test('globToRegExp (integrations and tools): never throws on arbitrary patterns', async () => {
+  const { globToRegExp: searchGlob } = await import('../src/tools/search.ts');
+  const alphabet = '*?[]{},.ab/-\\^!';
+  let seed = 0x2f6e2b1;
+  const pick = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let k = 0; k < 3000; k++) {
+    let p = '';
+    for (let j = 1 + pick(10); j > 0; j--) p += alphabet[pick(alphabet.length)];
+    assert.doesNotThrow(() => globToRegExp(p).test('a/b'), `integrations: ${p}`);
+    assert.doesNotThrow(() => searchGlob(p).test('a/b'), `tools: ${p}`);
+  }
+});
+
+test('frontmatter block scalars: YAML folding around more-indented lines, indentation indicators, empty blocks', () => {
+  const doc = (lines: string[]) => parseYamlSubset(lines) as Record<string, unknown>;
+  assert.deepEqual(doc(['a: >', '  one', '   two', '  three', 'b: after']), { a: 'one\n two\nthree\n', b: 'after' });
+  assert.equal(doc(['a: >', '  l1', '  l2', '   l3', '   l4', '  l5']).a, 'l1 l2\n l3\n l4\nl5\n');
+  assert.equal(doc(['a: >', '  one', '   two', '', '  three']).a, 'one\n two\n\nthree\n');
+  assert.equal(doc(['a: >', '  one', '', '   two', '  three']).a, 'one\n\n two\nthree\n');
+  assert.equal(doc(['a: >', '', '  x', '  y']).a, '\nx y\n', 'a leading blank line is kept');
+  assert.equal(doc(['a: >2', '    indented', '    more', 'b: 2']).a, '  indented\n  more\n');
+  assert.equal(doc(['a: >4-', '    indented', '    more']).a, 'indented more');
+  assert.equal(doc(['a: |-4', '    indented', '     more']).a, 'indented\n more');
+  assert.equal(doc(['a: |', 'b: 2']).a, '');
+  assert.equal(doc(['a: >', '', 'b: 2']).a, '');
+  // control
+  assert.equal(doc(['a: >', '  x', '', '', '  y']).a, 'x\n\ny\n');
+  assert.equal(doc(['a: |', '  x', '', '', '  y']).a, 'x\n\n\ny\n');
+  assert.equal(doc(['a: >+', '  x', '   y', '', '']).a, 'x\n y\n\n\n');
+});
+
+test('stringifyFrontmatter: nested lists and maps survive a round trip', () => {
+  const data = {
+    name: 'topic',
+    tags: ['a', 'b: c'],
+    meta: { author: 'x', sources: ['a.md', 'b.md'], nested: { deep: ['1', 2, true] } },
+    rows: [{ id: 1, label: 'one' }, { id: 2, label: 'two' }],
+    list: [],
+    map: {},
+  };
+  assert.deepEqual(parseFrontmatter(stringifyFrontmatter(data, 'BODY')).data, data);
+  // control: flat metadata is emitted exactly as before
+  assert.equal(stringifyFrontmatter({ name: 'n', tags: ['a'], meta: { k: 'v' } }, 'body\n'), '---\nname: n\ntags:\n  - a\nmeta:\n  k: v\n---\nbody\n');
 });

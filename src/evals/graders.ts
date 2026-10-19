@@ -74,7 +74,7 @@ export interface CommandGraderOptions extends GraderMeta {
   command: string;
   cwd?: string;
   timeoutMs?: number;
-  passWhen?: (r: { exitCode: number; stdout: string; stderr: string }) => boolean;
+  passWhen?: (r: { exitCode: number; stdout: string; stderr: string; timedOut?: boolean }) => boolean;
   score?: (r: { exitCode: number; stdout: string; stderr: string }) => number | undefined;
   hint?: string;
   /** Hidden files (e.g. tests) written into the environment right before the command runs. */
@@ -277,9 +277,12 @@ export async function runGraders(graders: readonly Grader[], ctx: GradeContext, 
   for (const g of graders) {
     const t = Date.now();
     let r: VerificationResult;
+    // Per-grader signal so a timeout actually stops the grader's work (commands get killed), not just stops waiting.
+    const ac = new AbortController();
+    const signal = ctx.signal ? AbortSignal.any([ctx.signal, ac.signal]) : ac.signal;
     try {
-      const run = runVerifiers([g], ctx, 'all').then((rs) => rs[0]);
-      r = opts.timeoutMs ? await withTimeout(run, opts.timeoutMs, g.name) : await run;
+      const run = runVerifiers([g], { ...ctx, signal }, 'all').then((rs) => rs[0]);
+      r = opts.timeoutMs ? await withTimeout(run, opts.timeoutMs, g.name, ac) : await run;
     } catch (e) {
       r = { name: g.name, pass: false, score: 0, feedback: `grader ${g.name} failed: ${(e as Error)?.message ?? e}` };
     }
@@ -288,12 +291,20 @@ export async function runGraders(graders: readonly Grader[], ctx: GradeContext, 
   return out;
 }
 
-async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+/** On timeout, aborts `ac` and gives the grader a short grace period to wind down before rejecting. */
+async function withTimeout<T>(p: Promise<T>, ms: number, label: string, ac: AbortController, graceMs = 5_000): Promise<T> {
+  const timedOut = Symbol('timeout');
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const sleep = (t: number) => new Promise<typeof timedOut>((resolve) => (timer = setTimeout(() => resolve(timedOut), t)));
   try {
-    return await Promise.race([p, new Promise<T>((_, reject) => (timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms (${label})`)), ms)))]);
+    const r = await Promise.race([p, sleep(ms)]);
+    if (r !== timedOut) return r as T;
+    clearTimeout(timer);
+    ac.abort(`grader timed out after ${ms}ms`);
+    await Promise.race([p.catch(() => {}), sleep(graceMs)]);
+    throw new Error(`timed out after ${ms}ms (${label})`);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 

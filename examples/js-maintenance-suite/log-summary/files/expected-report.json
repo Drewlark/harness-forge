@@ -1,0 +1,28 @@
+{
+  "total": 216,
+  "skipped": 19,
+  "byStatus": {
+    "200": 66,
+    "201": 19,
+    "204": 23,
+    "301": 27,
+    "404": 39,
+    "500": 20,
+    "503": 22
+  },
+  "topPaths": [
+    {
+      "path": "/api/users",
+      "count": 75
+    },
+    {
+      "path": "/api/items",
+      "count": 56
+    },
+    {
+      "path": "/api/orders",
+      "count": 39
+    }
+  ],
+  "p95LatencyMs": 584
+}

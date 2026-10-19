@@ -91,7 +91,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
             const c = p as Extract<ContentPart, { type: 'tool_call' }>;
             return { id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } };
           });
-        messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
+        // content may be null only alongside tool_calls (e.g. a reasoning-only turn has neither).
+        messages.push({ role: 'assistant', content: text || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) });
         continue;
       }
       if (m.role === 'system') {
@@ -138,6 +139,14 @@ export class OpenAICompatibleProvider implements ModelProvider {
   }
 
   async generate(req: ModelRequest, opts: GenerateOptions = {}): Promise<ModelResponse> {
+    try {
+      return await this.generateOnce(req, opts);
+    } catch (e) {
+      throw explainHeadersTimeout(e, this.opts.stream ?? false);
+    }
+  }
+
+  private async generateOnce(req: ModelRequest, opts: GenerateOptions): Promise<ModelResponse> {
     const client = await this.client();
     const body = this.toBody(req);
     const reqOpts = req.signal ? { signal: req.signal } : undefined;
@@ -148,13 +157,18 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     if (this.opts.stream ?? false) {
       const stream = await client.chat.completions.create({ ...body, stream: true, stream_options: { include_usage: true } }, reqOpts);
-      const acc: { content: string; toolCalls: Record<number, { id: string; name: string; args: string }>; finish?: string } = { content: '', toolCalls: {} };
+      const acc: { content: string; reasoning: string; toolCalls: Record<number, { id: string; name: string; args: string }>; finish?: string } = { content: '', reasoning: '', toolCalls: {} };
       for await (const chunk of stream) {
         id ??= chunk.id;
         model = chunk.model ?? model;
         if (chunk.usage) usage = chunk.usage;
         const d = chunk.choices?.[0]?.delta;
         if (!d) continue;
+        const r = d.reasoning_content ?? d.reasoning;
+        if (r) {
+          acc.reasoning += r;
+          opts.onEvent?.({ type: 'thinking_delta', text: r });
+        }
         if (d.content) {
           acc.content += d.content;
           opts.onEvent?.({ type: 'text_delta', text: d.content });
@@ -174,6 +188,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         finish_reason: acc.finish,
         message: {
           content: acc.content,
+          reasoning_content: acc.reasoning,
           tool_calls: Object.values(acc.toolCalls).map((t) => ({ id: t.id, function: { name: t.name, arguments: t.args } })),
         },
       };
@@ -187,7 +202,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
     const content: ContentPart[] = [];
     const msg = choice?.message ?? {};
-    if (msg.reasoning_content) content.push({ type: 'thinking', text: msg.reasoning_content });
+    // vLLM, DeepSeek and llama.cpp name it reasoning_content; Ollama and OpenRouter name it reasoning.
+    const reasoning = msg.reasoning_content || msg.reasoning;
+    if (typeof reasoning === 'string' && reasoning) content.push({ type: 'thinking', text: reasoning });
     if (msg.content) content.push({ type: 'text', text: msg.content });
     for (const tc of msg.tool_calls ?? []) {
       let input: unknown = {};
@@ -203,7 +220,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
       id,
       model,
       content,
-      stopReason: hasTools ? 'tool_use' : mapFinish(choice?.finish_reason),
+      // finish_reason=length with tool calls means the arguments were cut off: report max_tokens so the loop doesn't execute them.
+      stopReason: hasTools && choice?.finish_reason !== 'length' ? 'tool_use' : mapFinish(choice?.finish_reason),
       usage: {
         inputTokens: (usage?.prompt_tokens ?? 0) - (usage?.prompt_tokens_details?.cached_tokens ?? 0),
         outputTokens: usage?.completion_tokens ?? 0,
@@ -213,4 +231,23 @@ export class OpenAICompatibleProvider implements ModelProvider {
       raw: choice,
     };
   }
+}
+
+/**
+ * Node's fetch (undici) aborts a request that has received no response headers after 300 s
+ * (UND_ERR_HEADERS_TIMEOUT). A non-streamed call to a slow local model hits this on every long
+ * turn; the SDK reports it as a bare connection error and retries from scratch. Name the cause.
+ */
+function explainHeadersTimeout(e: unknown, streaming: boolean): unknown {
+  let cur: any = e;
+  for (let depth = 0; cur && depth < 5; depth++, cur = cur.cause) {
+    if (cur.code === 'UND_ERR_HEADERS_TIMEOUT') {
+      const hint = streaming ? '' : ' (non-streamed call: the server sends headers only when generation ends). Set model.stream: true (OpenAICompatibleProvider({ stream: true })) for slow or local models';
+      const err = new Error(`model call failed: no response headers within Node's 300 s fetch headersTimeout${hint}`);
+      (err as any).cause = e;
+      (err as any).code = 'UND_ERR_HEADERS_TIMEOUT';
+      return err;
+    }
+  }
+  return e;
 }

@@ -14,7 +14,8 @@
  *   hforge report <journal.jsonl>
  *   hforge overlay claude-code|codex <spec.json|blueprint> [--dir .] [--dry-run]
  *   hforge design "<task>" [hints] [--context "repo notes"] [--out spec.json]   (LLM designer, validated against the catalog)
- *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3]          (paired comparison report)
+ *   hforge check-suite <suite-dir> [--require-solution] [--json]   (no-op agent must fail, reference solution must pass)
+ *   hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--require-finished]  (paired comparison report)
  */
 import { parseArgs } from 'node:util';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -40,6 +41,8 @@ const OPTIONS = {
   provider: { type: 'string' },
   'base-url': { type: 'string' },
   'api-key-env': { type: 'string' },
+  'context-window': { type: 'string' },
+  'call-timeout-minutes': { type: 'string' },
   'utility-model': { type: 'string' },
   effort: { type: 'string' },
   verify: { type: 'string', multiple: true },
@@ -67,6 +70,10 @@ const OPTIONS = {
   objective: { type: 'string' },
   spec: { type: 'string', multiple: true },
   trials: { type: 'string' },
+  concurrency: { type: 'string' },
+  'trial-minutes': { type: 'string' },
+  'require-finished': { type: 'boolean' },
+  'require-solution': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -77,6 +84,8 @@ function params(v: Record<string, any>): BlueprintParams {
     provider: v.provider,
     baseURL: v['base-url'],
     apiKeyEnv: v['api-key-env'],
+    contextWindow: num(v['context-window']),
+    callTimeoutMs: v['call-timeout-minutes'] === undefined ? undefined : Number(v['call-timeout-minutes']) * 60_000,
     utilityModel: v['utility-model'],
     effort: v.effort,
     cwd: v.cwd,
@@ -96,6 +105,7 @@ function params(v: Record<string, any>): BlueprintParams {
 }
 
 async function loadSpec(ref: string, v: Record<string, any>): Promise<HarnessSpec> {
+  if (!ref) throw new Error('missing <spec.json|blueprint> argument (see: hforge --help)');
   if (ref.endsWith('.json')) {
     const spec = JSON.parse(readFileSync(ref, 'utf8')) as HarnessSpec;
     if (v.cwd) spec.environment.cwd = v.cwd;
@@ -108,6 +118,13 @@ async function loadSpec(ref: string, v: Record<string, any>): Promise<HarnessSpe
     return spec as HarnessSpec;
   }
   return getBlueprint(ref).build(params(v));
+}
+
+/** loadJournal() reads a missing file as an empty journal; the CLI must not mistake that for a run. */
+function journalFile(journal: string | undefined, usage: string): string {
+  if (!journal) throw new Error(`missing <journal.jsonl> argument (usage: ${usage})`);
+  if (!existsSync(journal)) throw new Error(`journal not found: ${journal}`);
+  return journal;
 }
 
 function print(obj: unknown, json: boolean) {
@@ -261,9 +278,11 @@ async function main(argv: string[]) {
       return;
     }
     case 'resume': {
-      const [ref, journal] = rest;
+      const [ref, journalArg] = rest;
+      const journal = journalFile(journalArg, 'hforge resume <spec.json|blueprint> <journal.jsonl>');
       const spec = await loadSpec(ref, v);
       const loaded = loadJournal(journal);
+      if (!loaded.events) throw new Error(`journal ${journal} contains no readable events; nothing to resume`);
       const input = resumeInput(loaded, { pending: 'interrupt' });
       if (!input) return print(`journal ${journal} shows a finished run (${loaded.result?.status}); nothing to resume`, false);
       const task = input.find((m) => m.meta?.kind === 'prompt' || m.meta?.kind === 'summary');
@@ -273,7 +292,7 @@ async function main(argv: string[]) {
       return;
     }
     case 'report': {
-      const [journal] = rest;
+      const journal = journalFile(rest[0], 'hforge report <journal.jsonl>');
       try {
         const telemetryModule = '../telemetry/index.ts';
         const mod: any = await import(telemetryModule);
@@ -323,19 +342,46 @@ async function main(argv: string[]) {
       print(`${res.rationale}\n\n${res.problems.length ? `problems: ${res.problems.join('; ')}\n` : ''}Spec written to ${out} (attempts: ${res.attempts}). Audit with: hforge describe ${out} "<task>"`, false);
       return;
     }
+    case 'check-suite': {
+      const [suiteDir] = rest;
+      if (!suiteDir) throw new Error('usage: hforge check-suite <suite-dir> [--require-solution] [--concurrency N] [--json]');
+      const { loadSuiteDir, checkSuite } = await import('../evals/index.ts');
+      const suite = await loadSuiteDir(suiteDir);
+      if (!suite.tasks.length) throw new Error(`no tasks found in ${suiteDir} (expected <task>/instruction.md subdirectories)`);
+      const report = await checkSuite(suite, { requireSolution: v['require-solution'], concurrency: v.concurrency ? Number(v.concurrency) : undefined });
+      print(v.json ? report : report.markdown, Boolean(v.json));
+      if (!report.ok) process.exitCode = 1;
+      return;
+    }
     case 'eval': {
       const [suiteDir] = rest;
       const specs: string[] = v.spec ?? [];
-      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3]');
-      const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown } = await import('../evals/index.ts');
+      if (!suiteDir || !specs.length) throw new Error('usage: hforge eval <suite-dir> --spec a.json [--spec b.json] [--trials 3] [--concurrency N] [--trial-minutes M] [--require-finished] [--json]');
+      const { loadSuiteDir, compareHarnesses, renderComparisonMarkdown, variantLabels } = await import('../evals/index.ts');
       const suite = await loadSuiteDir(suiteDir);
+      if (!suite.tasks.length) throw new Error(`no tasks found in ${suiteDir} (expected <task>/instruction.md subdirectories)`);
+      const loaded = await Promise.all(specs.map(async (ref) => ({ ref, spec: await loadSpec(ref, v) })));
+      // Specs from the same blueprint share a name; without distinct labels one variant would replace the other.
+      const labels = variantLabels(loaded.map(({ ref, spec }) => ({ ref, name: spec.name })));
       const variants: Record<string, any> = {};
-      for (const ref of specs) {
-        const spec = await loadSpec(ref, v);
-        variants[spec.name] = async (task: { prompt: string }, env: any) => (await buildHarness({ ...spec, telemetry: {} }, { env, task: task.prompt })).config;
+      for (const [i, { spec }] of loaded.entries()) {
+        variants[labels[i]] = async (task: { prompt: string }, env: any) => (await buildHarness({ ...spec, telemetry: {} }, { env, task: task.prompt })).config;
       }
-      const report = await compareHarnesses({ suite, variants, trials: v.trials ? Number(v.trials) : 3, envFactory: undefined } as any);
-      print(renderComparisonMarkdown(report), false);
+      const { harnessCard, renderHarnessCards } = await import('../compose/harness-card.ts');
+      const cards = Object.fromEntries(loaded.map(({ spec }, i) => [labels[i], harnessCard(spec)]));
+      const report = await compareHarnesses({
+        suite,
+        variants,
+        trials: v.trials ? Number(v.trials) : 3,
+        // Local models serve one request at a time: use --concurrency 1 so timeouts measure the model, not the queue.
+        concurrency: v.concurrency ? Number(v.concurrency) : undefined,
+        timeoutMs: v['trial-minutes'] ? Number(v['trial-minutes']) * 60_000 : undefined,
+        requireFinished: v['require-finished'],
+        envFactory: undefined,
+      } as any);
+      // Every report says exactly which harness produced each number.
+      report.markdown += `\n${renderHarnessCards(cards)}`;
+      print(v.json ? { ...report, cards } : report.markdown, Boolean(v.json));
       return;
     }
     default:

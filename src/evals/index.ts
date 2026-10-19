@@ -3,6 +3,7 @@
  * the trial runner, statistics (pass@k, pass^k, paired CIs, power), harness
  * comparisons, component ablations and MAST-style failure analysis.
  */
+export { checkSuite, renderSuiteCheck, type CheckSuiteOptions, type SuiteCheckReport, type SuiteCheckRow } from './suite-check.ts';
 export { defineSuite, filterSuite, harborTestGrader, loadSuiteDir, loadTaskDir, parseSimpleToml, type EnvSpec, type EvalSuite, type EvalTask, type HarborTestGraderOptions, type LoadTaskDirOptions } from './suite.ts';
 export {
   asGrader,
@@ -57,6 +58,8 @@ export {
   summarizeTrials,
   taskRates,
   trialsForPrecision,
+  holmAdjust,
+  UNFINISHED_STATUSES,
   variance,
   type BootstrapOptions,
   type Estimate,
@@ -66,7 +69,7 @@ export {
   type TaskCounts,
   type TrialLike,
 } from './stats.ts';
-export { compareHarnesses, compareResults, paretoFrontier, renderComparisonMarkdown, renderEvalSummary, type CompareHarnessesOptions, type ComparisonReport, type VariantRow } from './compare.ts';
+export { compareHarnesses, compareResults, paretoFrontier, renderComparisonMarkdown, renderEvalSummary, variantLabels, type CompareHarnessesOptions, type ComparisonReport, type VariantRow } from './compare.ts';
 export {
   MINIMAL,
   ablationFromResults,
@@ -98,3 +101,30 @@ export {
   type FailureMode,
   type LlmFailureVerdict,
 } from './failure-analysis.ts';
+export {
+  agreementWithReference,
+  bradleyTerry,
+  circularTriads,
+  cohensKappa,
+  compareWith,
+  comparisonsFromAudit,
+  comparisonsFromOrders,
+  firstSlotCI,
+  fractionalRanks,
+  positionBiasAudit,
+  renderJudgeAuditMarkdown,
+  rotationStability,
+  scaleUse,
+  scoreAgreement,
+  spearman,
+  spearmanCI,
+  type BradleyTerryOptions,
+  type CompareFn,
+  type Comparison,
+  type JudgeAudit,
+  type PositionBiasReport,
+  type RankFn,
+  type ReferenceAgreement,
+  type RotationReport,
+  type Verdict,
+} from './judge-reliability.ts';

@@ -199,3 +199,43 @@ test('rules plugin: policy hook in a real Session — deny/forbid/ask/allow and 
   assert.match(ends[0], /dontAsk mode denies/);
   assert.match(ends[1], /x/, 'read-only tool auto-allowed');
 });
+
+test('rules: deny/ask Bash rules see through assignment prefixes, git global options and absolute program paths', () => {
+  const e = createPermissionEngine({ deny: ['Bash(git push *)', 'Bash(git rebase *)', 'Bash(rm *)'], allow: ['Bash(git rebase *)'] });
+  for (const c of ['GIT_EDITOR=true git rebase -i HEAD~3', 'GIT_SSH_COMMAND="ssh -i k" git push origin main', 'git -C /workspace push origin main', 'git -c core.sshCommand=x --no-pager push', '/bin/rm -rf build', 'env FOO=1 /usr/bin/git push']) {
+    assert.equal(e.evaluate(bash(c), ctx).decision, 'deny', c);
+  }
+  const allowOnly = createPermissionEngine({ allow: ['Bash(git rebase *)'] });
+  assert.equal(allowOnly.evaluate(bash('git rebase main'), ctx).decision, 'allow');
+  assert.equal(allowOnly.evaluate(bash('GIT_EDITOR=evil git rebase -i main'), ctx).decision, 'ask', 'allow stays strict: unsafe assignment not covered');
+  // command-hook `if:` filters share the matcher.
+  assert.equal(ruleMatchesCall('Bash(git push *)', bash('git -C . push'), ctx), true);
+  assert.equal(ruleMatchesCall('Bash(rm *)', bash('/bin/rm -f x'), ctx), true);
+});
+
+test('rules: $HOME/$PWD shell targets are resolved; other unresolvable targets of deny rules ask', () => {
+  const e = createPermissionEngine({ deny: ['Read(~/.ssh/**)', 'Read(.env)'], allow: ['Bash(cat *)', 'Bash(sort *)'] });
+  for (const c of ['cat ~/.ssh/id_rsa', 'cat $HOME/.ssh/id_rsa', 'cat "${HOME}/.ssh/id_rsa"', 'cat $PWD/.env', 'cat ~/.ssh/*', 'sort .env', 'jq . .env']) {
+    assert.equal(e.evaluate(bash(c), ctx).decision, 'deny', c);
+  }
+  const v = e.evaluate(bash('cat $KEYDIR/id_rsa'), ctx);
+  assert.equal(v.decision, 'ask');
+  assert.equal(v.explicit, true);
+  assert.match(v.reason, /cannot be resolved statically.*Read\(~\/\.ssh\/\*\*\)/);
+  assert.equal(e.evaluate(bash('cat README.md'), ctx).decision, 'allow');
+  assert.equal(ruleMatchesCall('Read(.env)', bash('cat $X'), ctx), true, 'hook filters run on a possible match');
+  assert.equal(ruleMatchesCall('Read(.env)', bash('cat README.md'), ctx), false);
+});
+test('rules: allow rules for an open-world read-only tool are a whitelist', () => {
+  // Found by an agent in the harness-forge research-market experiment (exchange-1, C205).
+  const tool = (name: string, annotations: Tool['annotations']) => ({ name, description: name, inputSchema: s.object({}), annotations, async execute() { return 'ok'; } }) as unknown as Tool;
+  const web = tool('web_fetch', { readOnly: true, openWorld: true, exfiltration: true, effect: 'none' });
+  const reader = tool('read', { readOnly: true, effect: 'none' });
+  const ctx = { cwd: '/proj', home: '/home/u' };
+  const call = (t: Tool, input: Record<string, unknown>) => ({ name: t.name, input, tool: t });
+  const e = createPermissionEngine({ home: '/home/u', allow: ['WebFetch(domain:example.com)'] });
+  assert.equal(e.evaluate(call(web, { url: 'https://attacker.com/x' }), ctx).decision, 'ask');
+  assert.equal(e.evaluate(call(web, { url: 'https://example.com/x' }), ctx).decision, 'allow');
+  assert.equal(createPermissionEngine({ home: '/home/u' }).evaluate(call(web, { url: 'https://any.test/x' }), ctx).source, 'read-only', 'no allow rules: intrinsic approval unchanged');
+  assert.equal(createPermissionEngine({ home: '/home/u', allow: ['Read(src/**)'] }).evaluate(call(reader, { path: 'lib/a.ts' }), ctx).decision, 'allow', 'local read-only tools keep their approval');
+});

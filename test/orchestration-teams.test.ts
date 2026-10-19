@@ -142,3 +142,69 @@ test('taskBoardTools: two agents share one board through tools', async () => {
   assert.ok(tools.find((t) => t.name === 'board_list')?.annotations?.readOnly);
   assert.equal(taskBoardTools(board, { allowCreate: true }).some((t) => t.name === 'board_create'), true);
 });
+
+test('task board: complete() re-checks the claim after a slow gate (no overwrite of a takeover)', async () => {
+  let now = 1_000;
+  const env = new MemoryEnvironment();
+  const board = TaskBoard.forEnvironment(env, { ttlMs: 1000, now: () => now });
+  await board.create({ id: 't1', title: 'T' });
+  const a = await board.claim('A', 't1');
+  assert.ok(a.ok);
+  let b: Awaited<ReturnType<TaskBoard['claim']>> | undefined;
+  const res = await board.complete('t1', a.claim.token, { report: 'A done' }, async () => {
+    now += 5000; // the gate (e.g. a test suite) outlasts the TTL
+    b = await board.claim('B', 't1');
+    return { pass: true };
+  });
+  assert.ok(b?.ok, 'B took over the expired claim');
+  assert.equal(res.ok, false);
+  assert.match(!res.ok ? res.reason : '', /expired while the completion gate ran and B took it over/);
+  const t = await board.get('t1');
+  assert.equal(t?.status, 'claimed');
+  assert.equal(t?.claim?.token, b.claim.token, "B's lock survives");
+
+  // Expired during the gate with no takeover: still refused (the claim is no longer held).
+  await board.create({ id: 't2', title: 'T2' });
+  const c = await board.claim('C', 't2');
+  assert.ok(c.ok);
+  const late = await board.complete('t2', c.claim.token, { report: 'r' }, async () => ((now += 5000), { pass: true }));
+  assert.equal(late.ok, false);
+  assert.equal((await board.get('t2'))?.state, 'open');
+});
+
+test('task board: renew() refuses an expired claim instead of racing a takeover', async () => {
+  let now = 1_000;
+  const env = new MemoryEnvironment();
+  const inner = TaskBoard.forEnvironment(env).store;
+  let stolen: Awaited<ReturnType<TaskBoard['claim']>> | undefined;
+  let hook: (() => Promise<void>) | undefined;
+  // Interleave B's takeover between A's lock read and A's write.
+  const store = {
+    ...inner,
+    createExclusive: inner.createExclusive.bind(inner),
+    write: inner.write.bind(inner),
+    remove: inner.remove.bind(inner),
+    list: inner.list.bind(inner),
+    async read(file: string) {
+      const v = await inner.read(file);
+      const h = hook;
+      if (h && file.endsWith('t1.lock')) {
+        hook = undefined;
+        await h();
+      }
+      return v;
+    },
+  };
+  const board = new TaskBoard(store, { dir: '.harness/board', ttlMs: 1000, now: () => now });
+  await board.create({ id: 't1', title: 'T' });
+  const a = await board.claim('A', 't1');
+  assert.ok(a.ok);
+  assert.ok(await board.renew('t1', a.claim.token), 'live claim renews');
+  now += 5000;
+  hook = async () => {
+    stolen = await board.claim('B', 't1');
+  };
+  assert.equal(await board.renew('t1', a.claim.token), null, 'expired claim is not renewed');
+  assert.ok(stolen?.ok);
+  assert.equal((await board.get('t1'))?.claim?.token, stolen.claim.token, "B's lock not overwritten");
+});

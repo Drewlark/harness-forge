@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { DirEntry, ExecOptions, ExecResult } from '../core/types.ts';
+import type { DirEntry, ExecOptions, ExecResult, FileStat } from '../core/types.ts';
 import { LocalEnvironment, type LocalEnvironmentOptions } from './local.ts';
 import {
   canonicalPath,
@@ -242,6 +242,22 @@ export abstract class SandboxedEnvironment extends LocalEnvironment {
   async listDir(p: string): Promise<DirEntry[]> {
     this.enforce(checkRead(this.resolvedFs, this.resolve(p)), 'list', p);
     return super.listDir(p);
+  }
+
+  /**
+   * Probes follow the read policy too: otherwise a read-denied path (a credential store, or a
+   * workspace symlink to one) still reveals existence/size/mtime, and the file tools — which
+   * probe before they act — would treat a denied file as absent and overwrite it blind.
+   * Refused whether or not the path exists, so the refusal itself leaks nothing.
+   */
+  async exists(p: string): Promise<boolean> {
+    this.enforce(checkRead(this.resolvedFs, this.resolve(p)), 'probe', p);
+    return super.exists(p);
+  }
+
+  async stat(p: string): Promise<FileStat | null> {
+    this.enforce(checkRead(this.resolvedFs, this.resolve(p)), 'probe', p);
+    return super.stat(p);
   }
 
   describe(): string {

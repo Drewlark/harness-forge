@@ -37,6 +37,18 @@ export async function isGitRepo(env: Environment): Promise<boolean> {
   return !!r && r.exitCode === 0 && r.stdout.trim() === 'true';
 }
 
+/** True when the environment's cwd is the repository's top level (not a subdirectory of a larger repo). */
+export async function isGitRoot(env: Environment): Promise<boolean> {
+  const r = await env.exec('git rev-parse --show-prefix', { timeoutMs: 15_000 }).catch(() => null);
+  return !!r && r.exitCode === 0 && r.stdout.trim() === '';
+}
+
+/** Uncommitted changes, including untracked (non-ignored) files. */
+export async function gitIsDirty(env: Environment): Promise<boolean> {
+  const r = await env.exec('git status --porcelain', { timeoutMs: 30_000 }).catch(() => null);
+  return !!r && r.exitCode === 0 && r.stdout.trim() !== '';
+}
+
 export async function gitCommitAll(env: Environment, message: string, author?: { name: string; email: string }): Promise<string | null> {
   const a = author ?? { name: 'harness-forge', email: 'harness@localhost' };
   const cmd = `git add -A && (git diff --cached --quiet || git -c user.name=${q(a.name)} -c user.email=${q(a.email)} commit -q --no-verify -m ${q(message)}) && git rev-parse HEAD`;
@@ -66,23 +78,38 @@ export function getCheckpoints(session: SessionHandle): CheckpointRef[] {
 export function gitCheckpoints(opts: GitCheckpointOptions = {}): HarnessPlugin {
   const on = new Set(opts.on ?? ['stop']);
   const every = opts.everyNChanges ?? 5;
-  let changes = 0;
-  let ready: boolean | null = null;
+  // Per session: one plugin instance may serve several sessions (outer-loop episodes), possibly in different workspaces.
+  const perSession = new WeakMap<SessionHandle, { changes: number; ready: Promise<boolean> | null }>();
+  const stateOf = (session: SessionHandle) => {
+    let s = perSession.get(session);
+    if (!s) perSession.set(session, (s = { changes: 0, ready: null }));
+    return s;
+  };
 
-  const ensure = async (session: SessionHandle): Promise<boolean> => {
-    if (ready !== null) return ready;
+  const ensure = (session: SessionHandle): Promise<boolean> => (stateOf(session).ready ??= prepare(session));
+  const prepare = async (session: SessionHandle): Promise<boolean> => {
     const env = session.config.env;
     if (!(await isGitRepo(env))) {
-      if (!opts.init) return (ready = false);
+      if (!opts.init) return false;
       await env.exec('git init -q', { timeoutMs: 30_000 });
+    } else if (!(await isGitRoot(env))) {
+      // `git add -A` and branch switches would act on the enclosing repository, not just this workspace.
+      session.emit({ type: 'custom', sessionId: session.id, agentPath: session.agentPath, ts: Date.now(), name: 'checkpoint.disabled', data: { reason: 'workspace is a subdirectory of a larger git repository' } });
+      return false;
     }
     if (opts.exclude?.length) {
       const prev = (await env.exists('.git/info/exclude')) ? await env.readFile('.git/info/exclude') : '';
       const add = opts.exclude.filter((e) => !prev.includes(e));
       if (add.length) await env.writeFile('.git/info/exclude', `${prev}\n${add.join('\n')}\n`);
     }
-    if (opts.branch) await env.exec(`git checkout -q -B ${q(opts.branch)}`, { timeoutMs: 30_000 });
-    return (ready = true);
+    // Create the checkpoint branch if missing. If it exists, point HEAD at it without touching the
+    // working tree (like `checkout -B`), but keep its earlier checkpoints: the next commit snapshots
+    // the current tree on top of the branch tip instead of resetting the branch.
+    if (opts.branch) {
+      const ref = q(`refs/heads/${opts.branch}`);
+      await env.exec(`if git rev-parse -q --verify ${ref} >/dev/null; then git symbolic-ref HEAD ${ref}; else git checkout -q -b ${q(opts.branch)}; fi`, { timeoutMs: 30_000 });
+    }
+    return true;
   };
 
   const commit = async (session: SessionHandle, label: string) => {
@@ -106,9 +133,10 @@ export function gitCheckpoints(opts: GitCheckpointOptions = {}): HarnessPlugin {
         priority: 950,
         handler: async ({ payload, session }) => {
           if (!on.has('files-changed')) return;
-          if ((payload.result.meta?.filesChanged as unknown[] | undefined)?.length || payload.call.name === 'bash') changes++;
-          if (changes >= every) {
-            changes = 0;
+          const s = stateOf(session);
+          if ((payload.result.meta?.filesChanged as unknown[] | undefined)?.length || payload.call.name === 'bash') s.changes++;
+          if (s.changes >= every) {
+            s.changes = 0;
             await commit(session, `after ${payload.call.name}`);
           }
         },

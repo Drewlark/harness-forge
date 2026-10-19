@@ -9,7 +9,7 @@ You are a harness architect. Given a task description (and optionally a reposito
 Process:
 1. Load the harness-forge skill references you need (task-analysis, autonomy-playbook, safety-playbook, orchestration, context-playbook). Inspect the target repository briefly: how are tests/build run? Is there a plan/spec? Git? Language?
 2. Profile the task (verification, horizon, read/write coupling, breadth, risk, untrusted inputs, human availability, budget, model).
-3. Run `node <toolkit-root>/src/cli/main.ts recommend "<task>" ...hints --json` as a first pass, then decide deliberately — you may choose a different blueprint or topology when the profile says so.
+3. Run `"<harness-forge skill directory>/scripts/hforge" recommend "<task>" ...hints --json` as a first pass (the launcher finds the toolkit; `hforge --root` prints its location), then decide deliberately — you may choose a different blueprint or topology when the profile says so.
 4. Define verification concretely (commands that exist in the repo, file checks, or a calibrated rubric). Never leave an unattended harness without a way to fail.
 5. Produce the spec: start from the blueprint (`hforge init <blueprint> --out <file>`), then edit components, verifiers, limits, environment and permissions. Validate with `hforge describe <file> "<task>"`.
 

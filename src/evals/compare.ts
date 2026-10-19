@@ -14,7 +14,7 @@
  */
 import { fmtMs, fmtPct, fmtUsd, mdTable } from '../telemetry/util.ts';
 import { runEval, type EvalResults, type HarnessFactory, type RunEvalOptions } from './runner.ts';
-import { pairedComparison, taskRates, type Estimate, type PairedComparison } from './stats.ts';
+import { detectableEffect, holmAdjust, pairedComparison, taskRates, type Estimate, type PairedComparison } from './stats.ts';
 
 export interface VariantRow {
   name: string;
@@ -29,8 +29,18 @@ export interface VariantRow {
   meanTurns: number;
   p50DurationMs: number;
   infraErrorRate: number;
+  /** Trials that timed out or crashed, and how many of those the graders passed anyway. */
+  unfinished: number;
+  unfinishedPassed: number;
   pareto: boolean;
   vsBaseline?: PairedComparison;
+  /** Holm-adjusted sign-test p when more than one variant is compared with the baseline. */
+  adjustedSignTestP?: number;
+  /**
+   * Bootstrap CI excludes 0 and the (Holm-adjusted, when several variants) sign-test p < 0.05.
+   * Differs from vsBaseline.significant only through the multiplicity adjustment.
+   */
+  significant?: boolean;
 }
 
 export interface ComparisonReport {
@@ -61,6 +71,22 @@ export async function compareHarnesses(opts: CompareHarnessesOptions): Promise<C
     results[name] = await runEval({ ...rest, harness: opts.variants[name], harnessName: name });
   }
   return compareResults(results, { baseline: opts.baseline, metric: opts.metric, title: opts.title, seed: opts.stats?.seed });
+}
+
+/**
+ * Report labels for variants loaded from spec files. A spec keeps its own name unless
+ * another spec shares it (e.g. two specs from the same blueprint), in which case the
+ * file name without extension is used. Remaining clashes get `#2`, `#3`, ….
+ */
+export function variantLabels(entries: ReadonlyArray<{ ref: string; name: string }>): string[] {
+  const shared = (n: string) => entries.filter((e) => e.name === n).length > 1;
+  const used = new Set<string>();
+  return entries.map(({ ref, name }) => {
+    let label = shared(name) ? (ref.split(/[\\/]/).pop() ?? ref).replace(/\.(json|ts|mjs|js)$/, '') : name;
+    for (let i = 2; used.has(label); i++) label = `${name}#${i}`;
+    used.add(label);
+    return label;
+  });
 }
 
 /** Indices of points not dominated on (success ↑, cost ↓). */
@@ -97,10 +123,19 @@ export function compareResults(results: Record<string, EvalResults>, opts: { bas
       meanTurns: s.meanTurns,
       p50DurationMs: s.durationMs.p50,
       infraErrorRate: s.infraErrorRate,
+      unfinished: s.unfinished,
+      unfinishedPassed: s.unfinishedPassed,
       pareto: front.has(name),
       ...(name !== baseline ? { vsBaseline: pairedComparison(baseRates, taskRates(r.trials, metric), { seed: opts.seed }) } : {}),
     };
   });
+  // Several candidates against one baseline: adjust for multiplicity so "one of five variants won" isn't a 1-in-4 fluke.
+  const compared = rows.filter((r) => r.vsBaseline);
+  if (compared.length > 1) holmAdjust(compared.map((r) => r.vsBaseline!.signTestP)).forEach((p, i) => (compared[i].adjustedSignTestP = p));
+  for (const r of compared) {
+    const c = r.vsBaseline!;
+    r.significant = c.n > 0 && (c.bootstrapCI.lower > 0 || c.bootstrapCI.upper < 0) && (r.adjustedSignTestP ?? c.signTestP) < 0.05;
+  }
   const report: ComparisonReport = { suite: results[baseline].suite, baseline, metric, variants: results, rows, markdown: '' };
   report.markdown = renderComparisonMarkdown(report, opts.title);
   return report;
@@ -129,17 +164,32 @@ export function renderComparisonMarkdown(report: ComparisonReport, title?: strin
         r.meanTurns.toFixed(1),
         fmtMs(r.p50DurationMs),
         r.pareto ? '★' : '',
-        r.vsBaseline ? `${signedPp(r.vsBaseline.meanDiff)} (${signedPp(r.vsBaseline.bootstrapCI.lower)} to ${signedPp(r.vsBaseline.bootstrapCI.upper)})${r.vsBaseline.significant ? ' *' : ''}` : '—',
-        r.vsBaseline ? pval(r.vsBaseline.signTestP) : '—',
+        r.vsBaseline ? `${signedPp(r.vsBaseline.meanDiff)} (${signedPp(r.vsBaseline.bootstrapCI.lower)} to ${signedPp(r.vsBaseline.bootstrapCI.upper)})${r.significant ? ' *' : ''}` : '—',
+        r.vsBaseline ? `${pval(r.vsBaseline.signTestP)}${r.adjustedSignTestP !== undefined ? ` (Holm ${pval(r.adjustedSignTestP)})` : ''}` : '—',
         r.vsBaseline ? `${r.vsBaseline.wins}/${r.vsBaseline.losses}/${r.vsBaseline.ties}` : '—',
       ]),
     ),
     '',
-    '`*` = significant: paired bootstrap 95% CI excludes 0 and sign-test p < 0.05. ★ = on the success–cost Pareto frontier. Infra errors are excluded from success rates.',
+    '`*` = significant: paired bootstrap 95% CI excludes 0 and sign-test p < 0.05 (Holm-adjusted when several variants are compared with the baseline). ★ = on the success–cost Pareto frontier. Infra errors are excluded from success rates.',
     '',
   );
+  const paired = report.rows.find((r) => r.vsBaseline)?.vsBaseline;
+  if (paired && paired.n > 1) {
+    out.push(
+      `Power: with ${paired.n} paired tasks, a difference smaller than about ${(detectableEffect(paired.n) * 100).toFixed(0)}pp is unlikely to reach significance (80% power, α = 0.05, planning σ_d = 0.25; observed σ_d = ${paired.sdDiff.toFixed(2)}). A non-significant gap below that size is not evidence that the variants are equal.`,
+      '',
+    );
+  }
   const infra = report.rows.filter((r) => r.infraErrorRate > 0);
   if (infra.length) out.push(`Infra error rates: ${infra.map((r) => `\`${r.name}\` ${pct(r.infraErrorRate)}`).join(', ')}`, '');
+  const unfinished = report.rows.filter((r) => r.unfinished > 0);
+  if (unfinished.length) {
+    out.push(
+      `Unfinished trials (timed out or crashed): ${unfinished.map((r) => `\`${r.name}\` ${r.unfinished}/${r.trials}${r.unfinishedPassed ? `, ${r.unfinishedPassed} passed by the graders anyway` : ''}`).join('; ')}.` +
+        (unfinished.some((r) => r.unfinishedPassed) ? ' Graders score the workspace a trial leaves, so these count as passes unless the eval runs with requireFinished.' : ''),
+      '',
+    );
+  }
 
   out.push('## Per-task results', '');
   const names = report.rows.map((r) => r.name);
@@ -168,6 +218,7 @@ export function renderEvalSummary(results: EvalResults): string {
         ['Duration p50 / p95', `${fmtMs(s.durationMs.p50)} / ${fmtMs(s.durationMs.p95)}`],
         ['Infra error rate', pct(s.infraErrorRate)],
         ['Statuses', Object.entries(s.statusCounts).map(([k2, v]) => `${k2}: ${v}`).join(', ')],
+        ['Unfinished (passed anyway)', `${s.unfinished} (${s.unfinishedPassed})`],
       ],
     ),
     '',

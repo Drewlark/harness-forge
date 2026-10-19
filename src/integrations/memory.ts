@@ -178,7 +178,7 @@ export function memoryPlugin(opts: MemoryPluginOptions): HarnessPlugin & { store
   const store = new MemoryStore(opts.dir, opts);
   fs.mkdirSync(store.dir, { recursive: true, mode: MEMORY_DIR_MODE });
   const toolName = opts.toolName ?? 'memory';
-  const tool = opts.commandSet === 'anthropic' ? anthropicMemoryToolHandler(store).tool({ name: toolName }) : memoryTool(store, { name: toolName, readOnly: opts.readOnly });
+  const tool = opts.commandSet === 'anthropic' ? anthropicMemoryToolHandler(store).tool({ name: toolName, readOnly: opts.readOnly }) : memoryTool(store, { name: toolName, readOnly: opts.readOnly });
   const maxLines = opts.indexBudgetLines ?? 200;
   const maxBytes = opts.indexBudgetBytes ?? 25_000;
   let cached: string | null = null;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import '../src/compose/components-extra.ts';
 import { designHarness, checkDesignedSpec } from '../src/compose/designer.ts';
 import { getBlueprint } from '../src/compose/blueprints.ts';
+import { recommendHarness, specFromRecommendation } from '../src/compose/recommend.ts';
 import { optimizeHarness, applyPatch } from '../src/evals/optimizer.ts';
 import { ScriptedProvider } from '../src/providers/scripted.ts';
 import { defineSuite } from '../src/evals/suite.ts';
@@ -58,4 +59,26 @@ test('optimizeHarness keeps the best candidate and reports holdout comparison', 
   assert.equal(res.holdout!.adopted, true);
   assert.ok(res.holdout!.comparison.meanDiff > 0);
   assert.deepEqual(applyPatch(base, { removeComponents: ['x'] }).components, []);
+});
+
+test('designHarness: a spec without "tools" enters the repair loop instead of throwing', async () => {
+  const bad = { rationale: 'r', spec: { name: 'x', model: { provider: 'anthropic', model: 'claude-sonnet-4-5' }, environment: { kind: 'auto' }, components: [] } };
+  let calls = 0;
+  const reply = () => (calls++, { text: JSON.stringify(bad) });
+  const provider = new ScriptedProvider([reply, reply]);
+  const r = await designHarness('Fix the failing parser test', { provider, model: 'm', maxRepairs: 1 });
+  assert.equal(calls, 2, 'one repair round');
+  assert.ok(r.problems.includes('tools.preset is required'));
+});
+
+test('designHarness: starting spec and fallback include the recommendation patches', async () => {
+  const hints = { highRisk: true, verifyCommands: ['npm test'] };
+  let prompt = '';
+  const provider = new ScriptedProvider([(req) => ((prompt = JSON.stringify(req.messages[0].content)), { text: 'not json' })]);
+  const r = await designHarness('Fix the failing parser test', { provider, model: 'm', maxRepairs: 0, hints });
+  const expected = specFromRecommendation(recommendHarness('Fix the failing parser test', hints));
+  assert.equal(expected.environment.network, 'none');
+  assert.deepEqual(r.spec.environment, expected.environment);
+  assert.deepEqual(r.spec.permissions, expected.permissions);
+  assert.match(prompt, /\\"network\\": \\"none\\"/);
 });

@@ -10,6 +10,7 @@ import {
   classifyTrajectory,
   compareHarnesses,
   composeRemovals,
+  holmAdjust,
   defineSuite,
   llmClassifyFailures,
   MINIMAL,
@@ -65,12 +66,15 @@ test('compareHarnesses detects a synthetic improvement with paired statistics', 
   assert.ok(Math.abs(cmp.signTestP - 2 / 64) < 1e-12);
   assert.equal(cmp.significant, true);
   assert.ok(cmp.bootstrapCI.lower > 0);
+  // Two candidates share the baseline: Holm doubles the smaller p, so the family-wise verdict is "not significant".
+  assert.ok(Math.abs(strong.adjustedSignTestP! - 4 / 64) < 1e-12);
+  assert.equal(strong.significant, false);
   // Opus costs more for the same success → dominated.
   assert.equal(report.rows.find((r) => r.name === 'strongPricey')!.pareto, false);
   assert.equal(strong.pareto, true);
   assert.match(report.markdown, /^# Harness comparison: tokens/);
   assert.match(report.markdown, /\| `strong` \| 83\.3% \(/);
-  assert.match(report.markdown, /\+50\.0pp \(.*\) \* \| 0\.031 \| 6\/0\/6 \|/);
+  assert.match(report.markdown, /\+50\.0pp \([^)]*\) \| 0\.031 \(Holm 0\.063\) \| 6\/0\/6 \|/);
   assert.match(report.markdown, /## Per-task results/);
   assert.match(report.markdown, /\| task-05 \| 0\.0% \| 0\.0% \| 0\.0% \|/);
   assert.match(renderEvalSummary(report.variants.strong), /pass@1 \(95% CI\) \| 83\.3%/);
@@ -109,7 +113,7 @@ test('runAblation measures each component’s marginal effect with CIs', async (
   assert.equal(report.minimal?.marginalEffect, 1);
   assert.ok(report.minDetectableEffect > 0.1, 'a 12-task suite only detects large effects');
   assert.match(report.markdown, /^# Ablation: tokens/);
-  assert.match(report.markdown, /\| `hint` \| 0\.0% \| \+100\.0pp \(\+100\.0pp to \+100\.0pp\) \| 0\.000 \| 12\/0\/0 \|/);
+  assert.match(report.markdown, /\| `hint` \| 0\.0% \| \+100\.0pp \(\+100\.0pp to \+100\.0pp\) \| 0\.000 \(0\.001\) \| 12\/0\/0 \|/);
   assert.match(report.markdown, /\| `style` \| 100\.0% \| \+0\.0pp/);
 });
 
@@ -201,6 +205,25 @@ test('classifyTrajectory maps synthetic runs to MAST-like failure modes', () => 
   // Passing trials are skipped unless includePassing (process smells only).
   assert.deepEqual(classifyTrajectory({ ...repeat, pass: true }), []);
   assert.deepEqual(classifyTrajectory({ ...repeat, pass: true }, { includePassing: true }).map((l) => l.mode), ['step_repetition']);
+
+  // Re-running the check after each edit is the edit→verify loop, not repetition; a first-level stuck nudge is not evidence either.
+  const editVerify: AnalyzableTrial = {
+    events: [1, 2, 3].flatMap((i) => [toolEnd('write', { path: 'a.ts', content: `v${i}` }, i * 10), toolEnd('bash', { command: 'bash check.sh' }, i * 10 + 1)]).concat(ev({ type: 'custom', name: 'stuck', data: { signal: 'repeat', level: 1 } }, 99)),
+    result: result('completed', { finalText: 'ok' }),
+    pass: true,
+  };
+  assert.deepEqual(classifyTrajectory(editVerify, { includePassing: true }), []);
+  const rerunNoChange: AnalyzableTrial = { ...editVerify, events: [toolEnd('write', { path: 'a.ts', content: 'v' }, 1), ...[2, 3, 4].map((i) => toolEnd('bash', { command: 'bash check.sh' }, i))] };
+  assert.match(classifyTrajectory(rerunNoChange, { includePassing: true })[0].evidence, /repeated 3× with no workspace change in between/);
+});
+
+test('analyzeFailures keeps passing-trial smells out of the failure shares', () => {
+  const t = (pass: boolean, n: number): AnalyzableTrial => ({ events: [1, 2, 3].map((i) => toolEnd('read', { path: 'a.ts' }, n * 10 + i)), result: result('completed', { finalText: 'x' }), pass, graders: pass ? [] : [{ name: 'tests', pass: false, feedback: 'f', kind: 'outcome' }] });
+  const a = analyzeFailures([t(false, 1), t(true, 2), t(true, 3), t(true, 4)], { includePassing: true });
+  assert.equal(a.counts.step_repetition, 1);
+  assert.equal(a.passingCounts.step_repetition, 3);
+  assert.match(a.markdown, /\| step_repetition \| FC1\.3 Step repetition \| 1 \| 100% \|/);
+  assert.match(a.markdown, /### Process smells in passing trials \(3\)[\s\S]*\| step_repetition \| 3 \| 100% \|/);
 });
 
 test('analyzeFailures over real eval trials builds a histogram', async () => {
@@ -249,4 +272,70 @@ test('analyzeFailures over real eval trials builds a histogram', async () => {
   assert.deepEqual(verdicts[1].modes, []);
   assert.ok(verdicts[1].error);
   assert.match(judge.requests[0].messages[0].content[0].type === 'text' ? judge.requests[0].messages[0].content[0].text : '', /reasoning_action_mismatch/);
+});
+
+test('variantLabels keeps unique spec names and labels shared ones by file name', async () => {
+  const { variantLabels } = await import('../src/evals/index.ts');
+  assert.deepEqual(variantLabels([{ ref: 'a.json', name: 'minimal' }, { ref: 'b.json', name: 'autonomous-coding' }]), ['minimal', 'autonomous-coding']);
+  assert.deepEqual(
+    variantLabels([{ ref: 'specs/gemma.json', name: 'autonomous-coding' }, { ref: 'specs/qwen.json', name: 'autonomous-coding' }, { ref: 'minimal', name: 'minimal' }]),
+    ['gemma', 'qwen', 'minimal'],
+  );
+  // Same file name in two directories still yields distinct labels.
+  assert.deepEqual(variantLabels([{ ref: 'x/h.json', name: 'n' }, { ref: 'y/h.json', name: 'n' }]), ['h', 'n#2']);
+});
+
+test('unfinished trials are reported separately and fail under requireFinished', async () => {
+  // The agent writes a correct answer, then hangs until the trial times out: graders pass the workspace.
+  const task: EvalTask = { id: 'slow', prompt: 'write answer.txt', timeoutMs: 100, graders: [fileContainsGrader('answer.txt', /42/)] };
+  const slowSuite = defineSuite('slow', [task]);
+  const writesThenHangs: HarnessFactory = (_t, env) => ({
+    provider: new ScriptedProvider([
+      { toolCalls: [{ name: 'write', input: { path: 'answer.txt', content: '42\n' } }] },
+      (req) => new Promise((_, reject) => req.signal?.addEventListener('abort', () => reject(new Error('Request was aborted.')), { once: true })),
+    ]),
+    model: 'local',
+    env,
+    tools: fsTools(),
+  });
+  const lenient = await compareHarnesses({ suite: slowSuite, trials: 2, variants: { slow: writesThenHangs } });
+  assert.equal(lenient.rows[0].pass1.estimate, 1);
+  assert.equal(lenient.rows[0].unfinished, 2);
+  assert.equal(lenient.rows[0].unfinishedPassed, 2);
+  assert.match(lenient.markdown, /Unfinished trials \(timed out or crashed\): `slow` 2\/2, 2 passed by the graders anyway/);
+
+  const strict = await runEval({ suite: slowSuite, trials: 1, harness: writesThenHangs, requireFinished: true });
+  assert.equal(strict.trials[0].status, 'aborted');
+  assert.equal(strict.trials[0].pass, false);
+  assert.equal(strict.trials[0].graders[0].pass, true);
+  assert.equal(strict.summary.unfinishedPassed, 0);
+  assert.match(renderEvalSummary(strict), /Unfinished \(passed anyway\) \| 1 \(0\)/);
+});
+
+test('Holm adjustment and the power line in comparison reports', async () => {
+  assert.deepEqual(holmAdjust([0.01, 0.04, 0.03]).map((p) => +p.toFixed(4)), [0.03, 0.06, 0.06]);
+  assert.deepEqual(holmAdjust([0.5]), [0.5]);
+  assert.deepEqual(holmAdjust([0.6, 0.6]), [1, 1]);
+  const report = await compareHarnesses({
+    suite,
+    trials: 1,
+    variants: { base: harness((i) => i < 3), a: harness(() => true), b: harness((i) => i < 3) },
+  });
+  const a = report.rows.find((r) => r.name === 'a')!;
+  const b = report.rows.find((r) => r.name === 'b')!;
+  assert.ok(a.adjustedSignTestP !== undefined && a.adjustedSignTestP >= a.vsBaseline!.signTestP);
+  assert.equal(a.significant, true);
+  assert.equal(b.significant, false);
+  assert.match(report.markdown, /\(Holm [\d.<]+\)/);
+  assert.match(report.markdown, /Power: with 12 paired tasks, a difference smaller than about 20pp/);
+});
+test('classifyTrajectory: no_verification also fires when a run ends max_turns/budget_exceeded/aborted/stuck after an unchecked write', () => {
+  const modes = (t: AnalyzableTrial) => classifyTrajectory(t).map((l) => l.mode);
+  const wrote = toolEnd('write', { path: 'src/a.ts', content: 'x' }, 1);
+  for (const status of ['max_turns', 'budget_exceeded', 'aborted', 'stuck'] as const) {
+    assert.ok(modes({ pass: false, result: result(status), events: [wrote] }).includes('no_verification'), status);
+  }
+  // Controls: a check after the write, or no write at all, is not labelled.
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [wrote, toolEnd('bash', { command: 'npm test' }, 2)] }).includes('no_verification'));
+  assert.ok(!modes({ pass: false, result: result('max_turns'), events: [toolEnd('read', { path: 'a.ts' }, 1)] }).includes('no_verification'));
 });

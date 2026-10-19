@@ -5,13 +5,22 @@
  * fallback that walks the environment's filesystem API (works in memory/remote envs).
  */
 import { s } from '../core/schema.ts';
-import type { Environment, Tool } from '../core/types.ts';
+import type { Environment, ExecOptions, Tool } from '../core/types.ts';
 import { truncateMiddle } from '../core/util.ts';
 import { defineTool, fail, ok } from './define.ts';
 
 const DEFAULT_IGNORES = ['.git', 'node_modules', '.harness', 'dist', 'build', '.venv', '__pycache__', '.next', 'target'];
 
 export function globToRegExp(glob: string): RegExp {
+  return new RegExp('^' + globSource(glob) + '$');
+}
+
+/**
+ * Glob (or one `{}` alternative of it) to RegExp source. Alternatives may nest and contain
+ * wildcards. An unterminated `{` and a stray `}` are literal characters: patterns come from
+ * models and settings files, and a malformed one must neither hang nor throw.
+ */
+function globSource(glob: string): string {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -21,13 +30,40 @@ export function globToRegExp(glob: string): RegExp {
         i += glob[i + 2] === '/' ? 2 : 1;
       } else re += '[^/]*';
     } else if (c === '?') re += '[^/]';
-    else if (c === '{') {
-      const end = glob.indexOf('}', i);
-      re += '(?:' + glob.slice(i + 1, end).split(',').map((x) => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')';
+    else if (c === '{' && closingBrace(glob, i) >= 0) {
+      const end = closingBrace(glob, i);
+      re += '(?:' + splitAlternatives(glob.slice(i + 1, end)).map(globSource).join('|') + ')';
       i = end;
-    } else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    } else re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
   }
-  return new RegExp('^' + re + '$');
+  return re;
+}
+
+/** Index of the `}` matching the `{` at `open` (nesting aware), or -1. */
+function closingBrace(glob: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < glob.length; i++) {
+    if (glob[i] === '{') depth++;
+    else if (glob[i] === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** Split an alternation body on its top-level commas. */
+function splitAlternatives(body: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '{') depth++;
+    else if (body[i] === '}') depth--;
+    else if (body[i] === ',' && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
 }
 
 async function walk(env: Environment, root: string, out: string[], limit: number, rel = ''): Promise<void> {
@@ -61,6 +97,23 @@ function shq(x: string): string {
   return `'${x.replace(/'/g, `'\\''`)}'`;
 }
 
+const RG_STATUS = '__hforge_rg_status=';
+
+/**
+ * Run ripgrep through `head` (so a huge result stops it early) without losing ripgrep's own exit
+ * status: a pipeline reports head's, which made every rg failure (bad regex, bad glob, missing
+ * path) look like an empty result. rg exits 0 = matches, 1 = none, >= 2 = error; 141 (SIGPIPE)
+ * only means head stopped reading. Returns the output, or an error message for the model.
+ */
+async function execRg(env: Environment, command: string, headLines: number, opts: ExecOptions): Promise<{ stdout: string; error?: string }> {
+  const r = await env.exec(`{ ${command}; echo "${RG_STATUS}$?" >&2; } | head -n ${headLines}`, opts);
+  const m = new RegExp(`${RG_STATUS}(\\d+)`).exec(r.stderr);
+  const status = m ? Number(m[1]) : r.exitCode;
+  const stderr = r.stderr.replace(new RegExp(`${RG_STATUS}\\d+`), '').trim();
+  if (status >= 2 && status !== 141 && !/broken pipe/i.test(stderr)) return { stdout: r.stdout, error: `ripgrep failed (exit ${status}): ${stderr || 'no error output'}` };
+  return { stdout: r.stdout };
+}
+
 export function globTool(): Tool {
   return defineTool<{ pattern: string; path?: string; limit?: number }>({
     name: 'glob',
@@ -76,9 +129,13 @@ export function globTool(): Tool {
       const max = limit ?? 500;
       let files: string[] = [];
       if (await hasRg(ctx.env)) {
-        const r = await ctx.env.exec(`rg --files --hidden ${DEFAULT_IGNORES.map((d) => `-g '!${d}'`).join(' ')} -g ${shq(pattern)} . | head -n ${max * 4}`, { cwd: root, timeoutMs: 60_000 });
+        const r = await execRg(ctx.env, `rg --files --hidden ${DEFAULT_IGNORES.map((d) => `-g '!${d}'`).join(' ')} -g ${shq(pattern)} .`, max * 4, { cwd: root, timeoutMs: 60_000 });
+        if (r.error) return fail(`glob error: ${r.error}`);
         files = r.stdout.split('\n').filter(Boolean).map((f) => f.replace(/^\.\//, ''));
       } else {
+        const st = await ctx.env.stat(root);
+        // (An empty in-memory workspace root has no stat entry but is still a directory.)
+        if (st ? !st.isDir : root !== ctx.env.resolve('.')) return fail(`glob: no such directory: ${path ?? '.'}`);
         const all: string[] = [];
         await walk(ctx.env, root, all, 50_000);
         const re = globToRegExp(pattern);
@@ -117,8 +174,8 @@ export function grepTool(): Tool {
         if (context) flags.push(`-C ${context}`);
         if (files_only) flags.push('-l');
         if (glob) flags.push(`-g ${shq(glob)}`);
-        const r = await ctx.env.exec(`rg ${flags.join(' ')} -e ${shq(pattern)} ${shq(target)} | head -n ${max + 1}`, { timeoutMs: 60_000 });
-        if (r.exitCode !== 0 && !r.stdout && r.stderr && !/broken pipe/i.test(r.stderr)) return fail(`grep error: ${r.stderr.trim()}`);
+        const r = await execRg(ctx.env, `rg ${flags.join(' ')} -e ${shq(pattern)} ${shq(target)}`, max + 1, { timeoutMs: 60_000 });
+        if (r.error) return fail(`grep error: ${r.error}`);
         const lines = r.stdout.split('\n').filter(Boolean);
         if (!lines.length) return ok(`No matches for /${pattern}/`);
         return ok(truncateMiddle(lines.slice(0, max).join('\n'), 40_000).text + (lines.length > max ? `\n[more matches; narrow the search]` : ''));
@@ -131,6 +188,7 @@ export function grepTool(): Tool {
       }
       const root = ctx.env.resolve(target);
       const st = await ctx.env.stat(root);
+      if (!st && root !== ctx.env.resolve('.')) return fail(`grep: no such file or directory: ${target}`);
       const files: string[] = [];
       if (st && !st.isDir) files.push('');
       else await walk(ctx.env, root, files, 20_000);

@@ -26,7 +26,7 @@ function verifierToCommand(v: VerifierSpec): OverlayVerifier | null {
     const parts = [
       ...(v.files.mustExist ?? []).map((p) => `test -e ${sq(p)}`),
       ...(v.files.mustNotExist ?? []).map((p) => `! test -e ${sq(p)}`),
-      ...(v.files.contains ?? []).map((c) => `grep -Eq ${sq(c.pattern)} ${sq(c.path)}`),
+      ...(v.files.contains ?? []).map((c) => `grep -Eq -e ${sq(c.pattern)} -- ${sq(c.path)}`),
     ];
     return parts.length ? { name: v.name, command: parts.join(' && ') } : null;
   }
@@ -52,6 +52,7 @@ export function overlaySpecFromHarnessSpec(spec: HarnessSpec): OverlaySpec {
         break;
       case 'autonomy/stop-gate':
         autonomy.stopGate = true;
+        if (Array.isArray(o.verifiers)) autonomy.stopGateVerifiers = names(o.verifiers);
         if (typeof o.maxBlocks === 'number') autonomy.maxStopBlocks = o.maxBlocks;
         break;
       case 'autonomy/auto-continue':
@@ -109,6 +110,10 @@ export function overlaySpecFromHarnessSpec(spec: HarnessSpec): OverlaySpec {
             maxConsecutiveFailures: ol.maxConsecutiveFailures,
             commit: ol.git?.commit ?? true,
             maxTotalUsd: spec.limits?.maxCostUsd,
+            ...(spec.limits?.maxWallClockMinutes ? { maxHours: spec.limits.maxWallClockMinutes / 60, iterationTimeoutMin: Math.min(45, Math.ceil(spec.limits.maxWallClockMinutes)) } : {}),
+            // --permission-mode on the command line overrides settings.json defaultMode.
+            ...(spec.permissions ? { permissionMode: modeMap[spec.permissions.mode] } : {}),
+            ...(ol.killFile ? { killFile: ol.killFile } : {}),
             model: spec.model?.provider === 'anthropic' ? spec.model.model : undefined,
           },
         }

@@ -79,15 +79,9 @@ export function globToRegExp(glob: string): RegExp {
   else if (!g.includes('/')) g = `**/${g}`;
   if (g.endsWith('/')) g += '**';
   let re = '';
-  let inClass = false;
   let braces = 0;
   for (let i = 0; i < g.length; i++) {
     const c = g[i];
-    if (inClass) {
-      re += c === '\\' ? '\\\\' : c;
-      if (c === ']') inClass = false;
-      continue;
-    }
     switch (c) {
       case '*':
         if (g[i + 1] === '*') {
@@ -111,11 +105,33 @@ export function globToRegExp(glob: string): RegExp {
       case '?':
         re += '[^/]';
         break;
-      case '[':
-        inClass = true;
-        re += g[i + 1] === '!' ? (i++, '[^') : '[';
+      case '[': {
+        // Compile the class as a whole: an unterminated `[` or a descending range such as
+        // `[b-/]` would otherwise produce a RegExp that throws.
+        const end = classEnd(g, i);
+        if (end < 0) {
+          re += '\\[';
+          break;
+        }
+        let body = g.slice(i + 1, end);
+        let head = '';
+        if (body[0] === '!' || body[0] === '^') {
+          head = '^';
+          body = body.slice(1);
+        }
+        if (body[0] === ']') {
+          head += '\\]'; // a leading `]` is a member, not the terminator
+          body = body.slice(1);
+        }
+        re += `[${head}${classBody(body)}]`;
+        i = end;
         break;
+      }
       case '{':
+        if (closingBrace(g, i) < 0) {
+          re += '\\{'; // unterminated: a literal brace, not an unclosed group
+          break;
+        }
         braces++;
         re += '(?:';
         break;
@@ -135,6 +151,41 @@ export function globToRegExp(glob: string): RegExp {
   const out = new RegExp(`^${re}$`);
   globCache.set(glob, out);
   return out;
+}
+
+/** Index of the `]` closing the class that starts at `open`, or -1 when unclosed. */
+function classEnd(g: string, open: number): number {
+  let i = open + 1;
+  if (g[i] === '!' || g[i] === '^') i++;
+  if (g[i] === ']') i++;
+  for (; i < g.length; i++) if (g[i] === ']') return i;
+  return -1;
+}
+
+/** Class body to RegExp source: a `-` between two ascending characters is a range, any other `-` is literal. */
+function classBody(body: string): string {
+  const esc = (c: string) => (/[\\\]^-]/.test(c) ? `\\${c}` : c);
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const a = body[i];
+    const b = body[i + 1] === '-' && i + 2 < body.length ? body[i + 2] : undefined;
+    if (b !== undefined && b >= a) {
+      out += `${esc(a)}-${esc(b)}`;
+      i += 2;
+    } else out += esc(a);
+  }
+  return out;
+}
+
+/** Index of the `}` matching the `{` at `open` (nesting aware, skipping classes), or -1. */
+function closingBrace(g: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < g.length; i++) {
+    if (g[i] === '[' && classEnd(g, i) >= 0) i = classEnd(g, i);
+    else if (g[i] === '{') depth++;
+    else if (g[i] === '}' && --depth === 0) return i;
+  }
+  return -1;
 }
 
 export function matchGlob(glob: string, relPath: string): boolean {

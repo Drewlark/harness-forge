@@ -1,0 +1,1 @@
+`paginate()` in `paginate.mjs` doesn't behave as its JSDoc documents: the first page skips items, the last page goes missing, and invalid arguments are not rejected. Make the implementation match the documentation exactly. `bash check.sh` runs the existing tests.

@@ -21,6 +21,9 @@
  *                      efficient because per-task outcomes correlate (0.3–0.7).
  *  - Power            = n ≈ ((z₁₋α/₂ + z₁₋β)·σ_d/Δ)²; σ_d=0.25, α=0.05, 80% power gives
  *                      ≈49 tasks for Δ=10pp, ≈196 for 5pp, ≈544 for 3pp.
+ *  - Several candidates vs one baseline: Holm–Bonferroni step-down adjustment of the
+ *                      sign-test p-values (controls the family-wise error rate without
+ *                      Bonferroni's loss of power; Holm 1979).
  *  - Cluster-robust SE for a mean over units grouped by task family (clustered SEs can
  *                      be >3× naive ones).
  * Infra errors are excluded from success denominators by default and reported
@@ -323,6 +326,24 @@ export function pairedComparison(baseline: Readonly<Record<string, number>>, can
   };
 }
 
+/**
+ * Holm–Bonferroni adjusted p-values, in input order. Sort ascending, multiply the i-th
+ * smallest (0-based) by (m − i), enforce monotonicity, cap at 1. Comparing m variants
+ * against one baseline at α each gives up to an m·α chance of at least one false "win";
+ * comparing adjusted p-values to α keeps that family-wise rate at α.
+ */
+export function holmAdjust(pValues: readonly number[]): number[] {
+  const m = pValues.length;
+  const order = pValues.map((p, i) => ({ p, i })).sort((a, b) => a.p - b.p);
+  const out = new Array<number>(m);
+  let running = 0;
+  order.forEach(({ p, i }, rank) => {
+    running = Math.max(running, Math.min(1, (m - rank) * p));
+    out[i] = running;
+  });
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Power / sample size
 // ---------------------------------------------------------------------------
@@ -365,6 +386,14 @@ export const RECOMMENDED_TRIALS = { development: 3, release: 5, releaseHigh: 10 
 // Trial summaries
 // ---------------------------------------------------------------------------
 
+/**
+ * Statuses where the harness lost control of the run: the trial timed out or the loop
+ * crashed. Graders still score whatever the workspace holds, so an unfinished trial can
+ * pass (the agent wrote correct code and was still checking it). Reports show these
+ * separately; `requireFinished` counts them as failures.
+ */
+export const UNFINISHED_STATUSES: ReadonlySet<string> = new Set(['aborted', 'error']);
+
 /** Minimal trial shape the summaries need (EvalResults trials satisfy it). */
 export interface TrialLike {
   taskId: string;
@@ -395,6 +424,10 @@ export interface EvalSummary {
   meanTurns: number;
   durationMs: { mean: number; p50: number; p95: number };
   statusCounts: Record<string, number>;
+  /** Trials that timed out or crashed (UNFINISHED_STATUSES), infra errors excluded. */
+  unfinished: number;
+  /** Of those, how many the graders passed anyway. */
+  unfinishedPassed: number;
 }
 
 export function groupByTask<T extends { taskId: string }>(trials: readonly T[]): Map<string, T[]> {
@@ -462,5 +495,7 @@ export function summarizeTrials(trials: readonly TrialLike[], opts: { ks?: numbe
     meanTurns: usable.length ? mean(usable.map((t) => t.turns)) : 0,
     durationMs: { mean: durations.length ? mean(durations) : 0, p50: durations.length ? percentileOfSorted(durations, 0.5) : 0, p95: durations.length ? percentileOfSorted(durations, 0.95) : 0 },
     statusCounts,
+    unfinished: usable.filter((t) => UNFINISHED_STATUSES.has(t.status)).length,
+    unfinishedPassed: usable.filter((t) => UNFINISHED_STATUSES.has(t.status) && t.pass).length,
   };
 }

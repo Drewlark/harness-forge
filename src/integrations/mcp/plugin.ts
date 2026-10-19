@@ -58,7 +58,7 @@ function clientFor(name: string, cfg: McpServerConfig, clientInfo?: { name: stri
   const server: StdioServerParams | HttpServerParams =
     'url' in cfg && cfg.url
       ? { url: cfg.url, headers: (cfg as HttpServerParams).headers, fetch: (cfg as HttpServerParams).fetch }
-      : { command: (cfg as StdioServerParams).command, args: (cfg as StdioServerParams).args, env: (cfg as StdioServerParams).env, cwd: (cfg as StdioServerParams).cwd, inheritEnv: (cfg as StdioServerParams).inheritEnv, onStderr: (cfg as StdioServerParams).onStderr };
+      : { command: (cfg as StdioServerParams).command, args: (cfg as StdioServerParams).args, env: (cfg as StdioServerParams).env, cwd: (cfg as StdioServerParams).cwd, inheritEnv: (cfg as StdioServerParams).inheritEnv, onStderr: (cfg as StdioServerParams).onStderr, shutdownGraceMs: (cfg as StdioServerParams).shutdownGraceMs };
   return new McpClient({
     name,
     server,

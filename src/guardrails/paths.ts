@@ -10,7 +10,7 @@
  *   /x              relative to the project root (the environment cwd)
  *   ./x or a/b      relative to the project root
  *   name / *.env    no slash: matches at any depth (gitignore)
- *   dir/            trailing slash: everything under dir
+ *   dir/            trailing slash: dir itself and everything under it
  * A pattern also matches everything beneath a matching directory. Globs come from
  * `globToRegExp` (tools/search.ts): `*` within a segment, `**` across segments.
  */
@@ -36,7 +36,8 @@ export function compilePathPattern(spec: string, cwd: string, home: string): (ab
   else if (spec.startsWith('./')) abs = root + spec.slice(1);
   else if (!spec.replace(/\/$/, '').includes('/')) abs = `${root}/**/${spec}`;
   else abs = `${root}/${spec}`;
-  if (abs.endsWith('/')) abs += '**';
+  // `dir/` names a directory: match the entry itself (the ancestor walk below covers what is under it).
+  if (abs.endsWith('/')) abs = abs.replace(/\/+$/, '') || '/';
   const re = globToRegExp(abs.replace(/\/{2,}/g, '/'));
   return (target: string) => {
     for (let a = path.normalize(target); ; a = path.dirname(a)) {

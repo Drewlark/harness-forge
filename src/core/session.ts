@@ -20,6 +20,7 @@ import type {
   HookPayloads,
   Message,
   MessageMeta,
+  ModelCapabilities,
   ModelMiddleware,
   ModelProvider,
   ModelRequest,
@@ -48,6 +49,7 @@ import {
   toolCallsOf,
   truncateMiddle,
   DEFAULT_PRICING,
+  USER_MESSAGES_KEY,
 } from './util.ts';
 
 const DEFAULT_MAX_RESULT_CHARS = 60_000;
@@ -94,6 +96,7 @@ export class Session implements SessionHandle {
   private tokensAtLastRequest = 0;
   private messagesAtLastRequest = 0;
   private stopAttempts = 0;
+  private schemaAttempts = 0;
   private continuations = 0;
   private resetRequest: string | null = null;
   private emptyResponses = 0;
@@ -250,9 +253,22 @@ export class Session implements SessionHandle {
     let kind: MessageMeta['kind'] | undefined;
     for (const p of items) {
       kind ??= p.kind;
+      if (p.kind === 'steer') this.recordUserMessage(p.text);
       parts.push({ type: 'text', text: renderContext(p) });
     }
     return kind;
+  }
+
+  /** User-authored text (task + steers) in order, for context strategies; a flushed message's kind can't tell steers apart from what they were batched with. */
+  private recordUserMessage(text: string): void {
+    const all = (this.state.get(USER_MESSAGES_KEY) as string[] | undefined) ?? [];
+    if (!all.includes(text)) this.state.set(USER_MESSAGES_KEY, [...all, text]);
+  }
+
+  /** Error results for calls the loop won't run, so the transcript stays valid. */
+  private answerUnexecuted(calls: ToolCallPart[], why: string): void {
+    const content: ContentPart[] = calls.map((c) => ({ type: 'tool_result', callId: c.id, content: `Tool call was not executed: ${why}.`, isError: true }));
+    this.append({ role: 'user', content, meta: { kind: 'tool_results' } });
   }
 
   // ----- Main loop -----------------------------------------------------
@@ -263,10 +279,17 @@ export class Session implements SessionHandle {
     let status: RunStatus = 'completed';
     let reason: string | undefined;
     let finalText = '';
+    // Text of earlier responses in a max_tokens continuation chain.
+    let continued = '';
     let output: unknown;
     let error: RunResult['error'];
 
-    const inputs: Message[] = typeof input === 'string' ? [{ role: 'user', content: [{ type: 'text', text: input }], meta: { kind: 'prompt' } }] : input;
+    const inputs: Message[] = typeof input === 'string' ? [{ role: 'user', content: [{ type: 'text', text: input }], meta: { kind: 'prompt' } }] : [...input];
+    // Message[] input without a prompt: the first plain-text user message is the task (kept across epochs).
+    if (!inputs.some((m) => m.meta?.kind === 'prompt')) {
+      const i = inputs.findIndex((m) => m.role === 'user' && !m.meta?.kind && m.content.length > 0 && m.content.every((p) => p.type === 'text'));
+      if (i >= 0) inputs[i] = { ...inputs[i], meta: { ...inputs[i].meta, kind: 'prompt' } };
+    }
 
     try {
       for (const p of cfg.plugins ?? []) await p.setup?.(this);
@@ -277,6 +300,7 @@ export class Session implements SessionHandle {
         if (msg.role === 'user') {
           const r = await this.runHooks('prompt.submit', { message: msg });
           if (r.decision === 'block') throw new StopSession(`prompt blocked: ${r.reason ?? ''}`, 'stopped');
+          if (msg.meta?.kind === 'prompt' || msg.meta?.kind === 'steer') this.recordUserMessage(textOf(msg.content));
         }
         this.append(msg);
       }
@@ -309,6 +333,12 @@ export class Session implements SessionHandle {
         // Epoch transitions happen before pending context is flushed, so verifier feedback / steers /
         // reminders queued for this turn land in the new epoch instead of being summarized away.
         await this.maybeTransition();
+        // Below the strategy's own thresholds there may still be too little room left for a reply
+        // (small local windows, long thinking): start a new epoch rather than send a starved request.
+        if (cfg.context) {
+          const budget = this.outputBudget();
+          if (budget && budget.room < budget.minRoom) await this.maybeTransition('output_room');
+        }
 
         // Pending context (steers, hook context) lands before the request.
         if (this.pending.length) {
@@ -318,11 +348,13 @@ export class Session implements SessionHandle {
         }
 
         const response = await this.callModel();
-        finalText = textOf(response.content);
+        finalText = continued + textOf(response.content);
+        continued = '';
 
         // Unrecognized / empty model states never silently loop (see Mastra #21897, ADK #5054).
         // An unrecognized stop reason with content is treated as end-of-turn (so it goes through stop hooks, never auto-continues).
-        const empty = response.content.length === 0 && response.stopReason !== 'pause_turn';
+        // An overflowed request may come back empty; that is a transition, not an empty response.
+        const empty = response.content.length === 0 && response.stopReason !== 'pause_turn' && response.stopReason !== 'context_overflow';
         if (response.stopReason === 'other') await this.runHooks('degraded', { kind: 'model-state', detail: `unrecognized stopReason, empty=${empty}` });
         if (empty) {
           this.emptyResponses++;
@@ -336,7 +368,20 @@ export class Session implements SessionHandle {
         }
         this.emptyResponses = 0;
 
-        this.append({ role: 'assistant', content: response.content, meta: { kind: 'assistant' } });
+        if (response.content.length) this.append({ role: 'assistant', content: response.content, meta: { kind: 'assistant' } });
+        const calls = toolCallsOf(response.content);
+
+        // Calls from an overflowed response may be incomplete, and a stop requested while the model was
+        // talking (e.g. by a model.response hook) wins over its calls.
+        if (response.stopReason === 'context_overflow') {
+          if (calls.length) this.answerUnexecuted(calls, 'the request overflowed the context window');
+          await this.maybeTransition('context_overflow');
+          continue;
+        }
+        if (calls.length && this.stopRequest) {
+          this.answerUnexecuted(calls, 'the session is stopping');
+          continue;
+        }
 
         if (response.stopReason === 'pause_turn') continue;
         if (response.stopReason === 'refusal') {
@@ -344,12 +389,6 @@ export class Session implements SessionHandle {
           reason = 'model refused';
           break;
         }
-        if (response.stopReason === 'context_overflow') {
-          await this.maybeTransition('context_overflow');
-          continue;
-        }
-
-        const calls = toolCallsOf(response.content);
         if (calls.length) {
           const truncated = response.stopReason === 'max_tokens';
           await this.executeToolRound(calls, truncated);
@@ -362,7 +401,14 @@ export class Session implements SessionHandle {
         if (response.stopReason === 'max_tokens') {
           if (this.continuations < (cfg.maxContinuations ?? 3)) {
             this.continuations++;
-            this.pending.push({ text: 'Your previous response was cut off by the output limit. Continue exactly where you left off.', kind: 'nudge', source: 'loop' });
+            continued = finalText;
+            // A response that spent the whole output budget reasoning has nothing visible to continue, and
+            // OpenAI-compatible endpoints do not replay reasoning, so "continue where you left off" is
+            // meaningless to the model and tends to restart the same long deliberation.
+            const text = finalText.trim()
+              ? 'Your previous response was cut off by the output limit. Continue exactly where you left off.'
+              : 'Your previous response used the whole output limit on reasoning and produced no answer or tool call; that reasoning may not be visible to you now. Act on what you know: make the next tool call or write the answer, and keep any further reasoning short.';
+            this.pending.push({ text, kind: 'nudge', source: 'loop' });
             continue;
           }
         }
@@ -377,10 +423,13 @@ export class Session implements SessionHandle {
         if (cfg.outputSchema) {
           const check = this.checkStructured(finalText);
           if (check.ok) output = check.value;
-          else {
+          else if (++this.schemaAttempts <= 5) {
             this.pending.push({ text: check.feedback, kind: 'feedback', source: 'output-schema' });
-            this.stopAttempts++;
-            if (this.stopAttempts <= 5) continue;
+            continue;
+          } else {
+            status = 'error';
+            reason = `final output did not match outputSchema after ${this.schemaAttempts} attempts`;
+            break;
           }
         }
 
@@ -464,6 +513,17 @@ export class Session implements SessionHandle {
     return caps?.contextWindow ?? 200_000;
   }
 
+  /**
+   * Output tokens left in the context window for the next reply. Servers that don't enforce the
+   * window themselves (Ollama, llama.cpp) shift context mid-reply and keep generating, so a
+   * request whose prompt nearly fills the window can run until a timeout kills it.
+   */
+  outputBudget(): { room: number; minRoom: number } | undefined {
+    const caps = this.provider.capabilities?.(this.model);
+    if (!caps) return undefined;
+    return { room: outputRoom(caps.contextWindow, this.estimatedTokens()), minRoom: Math.min(8192, Math.floor(caps.contextWindow / 4)) };
+  }
+
   private async maybeTransition(force?: string): Promise<void> {
     // (force: a reason string that makes the strategy transition regardless of thresholds)
     if (!force && this.resetRequest) {
@@ -495,6 +555,8 @@ export class Session implements SessionHandle {
       this.log('info', `context transition vetoed by hook: ${before.reason ?? ''}`);
       return;
     }
+    // A strategy (e.g. a summarizer call) may have been interrupted by an abort.
+    this.throwIfAborted();
     this.startEpoch(transition);
     const after = this.estimatedTokens();
     await this.runHooks('compact.after', { reason: transition.reason, tokensBefore: tokens, tokensAfter: after, epoch: this.epoch });
@@ -543,6 +605,12 @@ export class Session implements SessionHandle {
   ): Promise<ModelResponse> {
     const provider = opts.provider ?? this.provider;
     let request: ModelRequest = { ...req, model: req.model ?? this.model, signal: req.signal ?? this.signal };
+    // Side calls (summaries, judges) that reuse the transcript need the same output fitting as the main call.
+    const caps = provider.capabilities?.(request.model);
+    if (caps) {
+      const prompt = estimateMessageTokens(request.messages) + Math.ceil(JSON.stringify(request.system).length / 3.5 + JSON.stringify(request.tools).length / 3.5);
+      request = fitOutput(request, caps, prompt);
+    }
     const pre = await this.runHooks('model.request', { request, purpose: opts.purpose ?? 'side' });
     request = pre.payload.request;
     const chain = this.middleware.reduceRight<(r: ModelRequest) => Promise<ModelResponse>>(
@@ -560,8 +628,11 @@ export class Session implements SessionHandle {
   }
 
   private async callModel(): Promise<ModelResponse> {
+    this.throwIfAborted();
     const cfg = this.config;
     let request = this.buildRequest();
+    const caps = this.provider.capabilities?.(this.model);
+    if (caps) request = fitOutput(request, caps, this.estimatedTokens());
     const mode = cfg.transcriptValidation ?? 'repair';
     if (mode !== 'off') {
       const problems = validateTranscript(request.messages);
@@ -603,7 +674,8 @@ export class Session implements SessionHandle {
     const inputTokens = reportedInput > 0 ? reportedInput : estimateMessageTokens(request.messages) + Math.ceil(JSON.stringify(request.system).length / 3.5 + JSON.stringify(request.tools).length / 3.5);
     const outputTokens = Math.max(response.usage.outputTokens, estimateMessageTokens([{ role: 'assistant', content: response.content }]));
     this.tokensAtLastRequest = inputTokens + outputTokens;
-    this.messagesAtLastRequest = this.transcript.length + 1; // +1: the assistant message about to be appended
+    // +1: the assistant message about to be appended (the loop drops empty responses).
+    this.messagesAtLastRequest = this.transcript.length + (response.content.length ? 1 : 0);
 
     const post = await this.runHooks('model.response', { request, response, costUsd, latencyMs });
     response = post.payload.response;
@@ -917,4 +989,24 @@ export function startAgent(config: AgentConfig, input: string | Message[]): RunH
 
 export async function runAgent(config: AgentConfig, input: string | Message[]): Promise<RunResult> {
   return new Session(config).run(input);
+}
+
+/**
+ * Tokens left for a reply after the prompt, less a 5% margin: only the part of the prompt
+ * appended since the last response is estimated (chars/3.5), and code tokenizes denser
+ * than that, so a large fresh tool result can be undercounted by ~15%.
+ */
+function outputRoom(window: number, promptTokens: number): number {
+  return window - promptTokens - Math.ceil(window * 0.05);
+}
+
+/**
+ * Lower the request's max output tokens to what still fits in the window. It only ever lowers:
+ * the comparison point is what the request would ask for anyway (its own maxTokens, or 32k,
+ * the Anthropic provider default), so requests to large-window models are unchanged.
+ */
+export function fitOutput(request: ModelRequest, caps: ModelCapabilities, promptTokens: number): ModelRequest {
+  const room = outputRoom(caps.contextWindow, promptTokens);
+  const wanted = request.maxTokens ?? Math.min(caps.maxOutputTokens, 32_000);
+  return room < wanted ? { ...request, maxTokens: Math.max(256, room) } : request;
 }

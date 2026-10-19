@@ -7,12 +7,11 @@ description: Design and build a custom agent harness for a specific task — cho
 
 A harness is **a small loop + the components the task actually needs**. This skill turns a task into that harness, using the harness-forge toolkit (TypeScript, zero runtime deps, Node ≥23.6).
 
-**Toolkit root:** this skill lives at `<root>/plugin/skills/harness-forge/`. The skill directory is often symlinked into a project's `.claude/skills/`, so resolve the physical path first:
+**Running the CLI:** call the launcher by its full path, `"<this skill's base directory>/scripts/hforge" <command>`. It finds the toolkit whether this skill sits in a checkout, is symlinked into `.claude/skills/`, or was installed as a plugin, which copies only the plugin directory (lookup order: `$HARNESS_FORGE_ROOT`, the enclosing checkout, the marketplace clone, `~/harness-forge`). Shell aliases and variables do not carry over between tool calls, so use the full path every time. Start with `doctor`. `hforge --root` prints the toolkit root, written `<root>` below.
 ```bash
-HF_ROOT="$(cd -P "<this skill's base directory>" && cd ../../.. && pwd)"   # physical path, then up 3
-alias hforge="node $HF_ROOT/src/cli/main.ts"; hforge doctor
+"<this skill's base directory>/scripts/hforge" doctor
 ```
-Run `hforge` from the *target* project directory, or pass `--cwd <project>`.
+Below, `hforge` means that launcher. Run it from the *target* project directory, or pass `--cwd <project>`.
 
 ## Operating principles (from the research — see references for evidence)
 

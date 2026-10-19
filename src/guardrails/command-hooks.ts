@@ -370,9 +370,13 @@ export interface LoadClaudeHooksOptions {
   defaults?: Partial<Omit<CommandHookOptions, 'event' | 'command'>>;
 }
 
-/** Convert the "hooks" block of a `.claude/settings.json` (object or JSON text) into HookRegistrations. */
-export function loadClaudeSettingsHooks(settings: string | Record<string, unknown>, opts: LoadClaudeHooksOptions = {}): HookRegistration<any>[] {
-  const obj = (typeof settings === 'string' ? JSON.parse(settings) : settings) as Record<string, any>;
+/**
+ * Convert the "hooks" block of a `.claude/settings.json` (object or JSON text) into HookRegistrations.
+ * Absent, blank or non-object settings carry no hooks; malformed JSON text still throws.
+ */
+export function loadClaudeSettingsHooks(settings: string | Record<string, unknown> | null | undefined, opts: LoadClaudeHooksOptions = {}): HookRegistration<any>[] {
+  const obj = (typeof settings === 'string' ? (settings.trim() ? JSON.parse(settings) : null) : settings) as Record<string, any> | null | undefined;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return [];
   if (obj.disableAllHooks === true) return [];
   const block = (obj.hooks && typeof obj.hooks === 'object' ? obj.hooks : obj) as Record<string, unknown>;
   const regs: HookRegistration<any>[] = [];

@@ -61,11 +61,16 @@ export const DEFAULT_SECRET_PATTERNS: SecretPattern[] = [
   { id: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/g },
   { id: 'huggingface-token', re: /\bhf_[A-Za-z0-9]{30,}\b/g },
   { id: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
-  { id: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:([^\s@/]{3,})@/gi, group: 1 },
+  // `scheme://[user]:password@host`: the password runs to the LAST `@` of the authority (passwords
+  // contain `@`), and the user is optional (`redis://:pass@cache`).
+  { id: 'url-credentials', re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]*:([^\s/?#]{3,})@/gi, group: 1 },
   { id: 'bearer-token', re: /\bBearer\s+([A-Za-z0-9._~+/-]{20,}=*)/g, group: 1 },
   {
     id: 'generic-secret',
-    re: /\b[A-Za-z0-9_.-]*(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|auth)[A-Za-z0-9_.-]*["']?\s*[:=]\s*["']?([A-Za-z0-9/+_.~=-]{16,})/gi,
+    // The value class includes the punctuation generated passwords use (& ! # $ % @): with only
+    // base64-ish characters, one `&` early in a password cut the match below 16 and nothing was
+    // redacted. Parentheses stay out so code (`token = getToken(x1)`) is not eaten.
+    re: /\b[A-Za-z0-9_.-]*(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|auth)[A-Za-z0-9_.-]*["']?\s*[:=]\s*["']?([A-Za-z0-9/+_.~=&!#$%@-]{16,})/gi,
     group: 1,
     validate: looksRandom,
   },

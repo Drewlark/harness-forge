@@ -16,13 +16,14 @@ export function renderCodexLoop(spec: OverlaySpec): string {
   const r = ralphDefaults(spec.ralph ?? {});
   const n = normalizeAutonomy(spec);
   const c = spec.codex ?? {};
+  const killFile = r.killFile ?? n.killSwitch?.file ?? 'AGENT_STOP';
   const promise = n.goal ? n.goal.promise ?? 'COMPLETE' : '';
   const checks = spec.verifiers.map((v) => `  run_check ${sq(v.name)} ${sq(v.command)} || ok=1`).join('\n');
   return `#!/usr/bin/env bash
 # harness-forge outer loop for Codex CLI — overlay "${spec.name}" (generated; regenerate instead of editing).
 # Fresh \`codex exec\` context per iteration, plan-file driven, verified and committed per iteration.
 #   harness/codex-loop.sh     (env overrides: MAX_ITERATIONS, MAX_TOTAL_TOKENS, MODEL, SANDBOX, EXTRA_ARGS via script edit)
-#   touch ${n.killSwitch?.file ?? 'AGENT_STOP'}           stop after the current iteration
+#   touch ${killFile}           stop after the current iteration
 # Exit codes: 0 complete+verified, 3 kill file, 4 budget/wall clock, 5 circuit open, 6 max iterations.
 set -uo pipefail
 ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +39,7 @@ ITER_TIMEOUT_MIN="\${ITER_TIMEOUT_MIN:-${r.iterationTimeoutMin}}"
 MAX_CONSECUTIVE_FAILURES="\${MAX_CONSECUTIVE_FAILURES:-${r.maxConsecutiveFailures}}"
 MODEL="\${MODEL:-${c.model ?? r.model}}"
 SANDBOX="\${SANDBOX:-${c.sandboxMode ?? 'workspace-write'}}"
-KILL_FILE="\${KILL_FILE:-${n.killSwitch?.file ?? 'AGENT_STOP'}}"
+KILL_FILE="\${KILL_FILE:-${killFile}}"
 COMMIT="\${COMMIT:-${r.commit ? 1 : 0}}"
 VERIFY="\${VERIFY:-${r.verify && spec.verifiers.length ? 1 : 0}}"
 PROMISE=${sq(promise)}
@@ -87,7 +88,7 @@ console.log(tokens + "\\t" + failed);
 
 for ((i = 1; i <= MAX_ITERATIONS; i++)); do
   if [ -e "$KILL_FILE" ]; then log "kill file $KILL_FILE present; stopping"; exit 3; fi
-  if [ $(($(date +%s) - START)) -ge $((MAX_HOURS * 3600)) ]; then log "wall-clock budget of \${MAX_HOURS}h exhausted"; exit 4; fi
+  if awk -v e="$(($(date +%s) - START))" -v h="$MAX_HOURS" 'BEGIN { exit !(e >= h * 3600) }'; then log "wall-clock budget of \${MAX_HOURS}h exhausted"; exit 4; fi
   if [ "$TOTAL_TOKENS" -ge "$MAX_TOTAL_TOKENS" ]; then log "token budget exhausted ($TOTAL_TOKENS)"; exit 4; fi
   if [ "$FAILS" -ge "$MAX_CONSECUTIVE_FAILURES" ]; then log "circuit open: $FAILS consecutive failed iterations"; exit 5; fi
   if [ -f "$PLAN_FILE" ] && ! grep -qE '^[[:space:]]*[-*] \\[ \\]' "$PLAN_FILE"; then
@@ -99,7 +100,7 @@ for ((i = 1; i <= MAX_ITERATIONS; i++)); do
   ARGS=(exec --json --sandbox "$SANDBOX" -o "$LOG.last.txt")
   if [ -n "$MODEL" ]; then ARGS+=(-m "$MODEL"); fi
   log "iteration $i start (log $LOG)"
-  "$CODEX_BIN" "\${ARGS[@]}" \${EXTRA_ARGS[@]+"\${EXTRA_ARGS[@]}"} "$(cat "$PROMPT_FILE")" </dev/null >"$LOG" 2>"$LOG.stderr" &
+  "$CODEX_BIN" "\${ARGS[@]}" \${EXTRA_ARGS[@]+"\${EXTRA_ARGS[@]}"} -- "$(cat "$PROMPT_FILE")" </dev/null >"$LOG" 2>"$LOG.stderr" &
   PID=$!
   # watchdog: polls once a second so it exits on its own right after the iteration ends
   ( for ((w = 0; w < ITER_TIMEOUT_MIN * 60; w++)); do sleep 1; kill -0 "$PID" 2>/dev/null || exit 0; done
