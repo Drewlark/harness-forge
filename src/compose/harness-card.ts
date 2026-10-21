@@ -1,10 +1,8 @@
 /**
  * Harness cards — what a measured harness actually ran, for every eval report.
  *
- * Why: the scaffold around a model moves benchmark scores as much as the model does, so a
- * score without its harness is not reproducible or comparable. Same-model harness swaps
- * move Terminal-Bench by 10–17 points (research/08 §5.1), and published comparisons have
- * found harness variance large enough to reverse model rankings. A card records the
+ * Why: the same model scores differently under different scaffolds, so a score without
+ * its harness is not reproducible or comparable. A card records the
  * choices that plausibly matter (model and reasoning settings, served window, profile,
  * tools, components, context strategy, verifiers, prompts, limits, sandbox) plus a hash
  * of the whole spec, so two runs can be checked for "same harness" without diffing JSON.

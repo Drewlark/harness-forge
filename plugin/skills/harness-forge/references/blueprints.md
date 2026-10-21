@@ -22,7 +22,7 @@ Single-writer coding agent that runs to verified completion without human nudges
 - **Topology:** single writer + harness verification (+ optional fresh-context judge)
 - **Fits:** feature implementation with tests; bug fixes; refactors that fit one session (≲ a few hours)
 - **Avoid:** multi-day backlogs (use overnight-backlog); no way to verify completion (add a rubric judge)
-- **Evidence:** Single agent wins for coupled, sequential work (arXiv 2512.08296; Cognition "writes stay single-threaded"); Verification loops + loop detection drove LangChain +13.7pp on Terminal-Bench 2.0 with a fixed model; Explicit impossible exit cut test tampering 54%→9% (ImpossibleBench)
+- **Evidence:** Single agent wins for coupled, sequential work (arXiv 2512.08296; Cognition "writes stay single-threaded"); Explicit impossible exit cut test tampering 54%→9% (ImpossibleBench)
 - **Tools preset:** coding
 - **Components:** `providers/resilience`, `autonomy/goal`, `autonomy/auto-continue`, `autonomy/stuck-detector`, `autonomy/protected-paths`, `autonomy/operator-controls`, `autonomy/git-checkpoints`, `context/artifact-tracker`, `telemetry/run-report`, `context/awareness`
 - **Context:** escalating · **Permissions:** autonomous/deny · **Limits:** {"maxCostUsd":25,"maxWallClockMinutes":180,"maxTurns":400}

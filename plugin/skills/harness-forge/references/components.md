@@ -154,7 +154,7 @@ Refuses to let the agent finish until verifiers pass (tests, builds, file checks
 
 - **Use when:** Whenever "done" is checkable. Lighter than autonomy/goal (no tool, no audit prompt).
 - **Avoid when:** Verifiers are slow relative to turn time and the agent stops often (use goal + verification on update_goal instead).
-- **Evidence:** Claude Code Stop hooks (block cap 8); LangChain PreCompletionChecklist part of +13.7pp Terminal-Bench gains; MAST: objective verification +15.6%.
+- **Evidence:** Claude Code Stop hooks (block cap 8); MAST: objective verification +15.6%.
 - **Overhead:** moderate
 - **Options:**
   - `verifiers`: verifier names (default: all)

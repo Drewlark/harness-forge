@@ -2,9 +2,8 @@
  * compareHarnesses — run several harness variants on the same suite and compare them
  * with paired statistics, a cost–accuracy Pareto flag, and a Markdown report.
  *
- * Why: "the harness matters as much as the model" — same-model harness swaps move
- * Terminal-Bench by 10–17 points and edit formats by up to 60 (research/08 §5.1), but
- * gaps under ~3 points are often noise (Anthropic infrastructure-noise study, §5.2).
+ * Why: a harness change has to be measured, not assumed, and gaps under ~3 points
+ * are often noise (Anthropic infrastructure-noise study, research/08 §5.2).
  * So: same tasks, same trial count, per-task paired differences with bootstrap CI and
  * sign test (§6 step 4), cost per success and a Pareto frontier on (success, cost)
  * because HAL found <1/3 of configurations on the frontier (§6 step 5).

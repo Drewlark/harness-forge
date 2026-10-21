@@ -114,7 +114,7 @@ registerComponent({
   summary: 'Refuses to let the agent finish until verifiers pass (tests, builds, file checks, judges); feeds back failures; capped by maxBlocks → status "unverified".',
   whenToUse: 'Whenever "done" is checkable. Lighter than autonomy/goal (no tool, no audit prompt).',
   avoidWhen: 'Verifiers are slow relative to turn time and the agent stops often (use goal + verification on update_goal instead).',
-  evidence: 'Claude Code Stop hooks (block cap 8); LangChain PreCompletionChecklist part of +13.7pp Terminal-Bench gains; MAST: objective verification +15.6%.',
+  evidence: 'Claude Code Stop hooks (block cap 8); MAST: objective verification +15.6%.',
   overhead: 'moderate',
   options: { verifiers: 'verifier names (default: all)', maxBlocks: 'default 8', onExhausted: "'unverified' | 'allow'" },
   build: (o, ctx) => ({ plugins: [stopGate({ verifiers: ctx.verifiers(o.verifiers), maxBlocks: o.maxBlocks, onExhausted: o.onExhausted })] }),
