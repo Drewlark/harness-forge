@@ -41,6 +41,7 @@ export { stuckDetector, DEFAULT_LADDER, type RecoveryStep } from './autonomy/stu
 export { loopJudge } from './autonomy/loop-judge.ts';
 export { budgetGovernor, BudgetPool } from './autonomy/budget.ts';
 export { autoContinue, emptyTurnGuard } from './autonomy/nudge.ts';
+export { editDiagnostics, type EditDiagnosticsOptions } from './autonomy/diagnostics.ts';
 export { protectedPaths, killSwitch, steerFile, testRatchet, diffIntegrityVerifier, shellWriteTargets } from './autonomy/integrity.ts';
 export { askHumanTool, modelApprover, denyAndContinue, approverChain, DEFAULT_HARD_DENY, DEFAULT_SOFT_DENY } from './autonomy/human.ts';
 export { gitCheckpoints, gitCommitAll, gitRollback } from './autonomy/checkpoint.ts';

@@ -91,11 +91,17 @@ export function autoContinue(opts: AutoContinueOptions = {}): HarnessPlugin {
 }
 
 /** Detects when the model ends a turn with no tool calls and no real content (empty or filler). */
-export function emptyTurnGuard(opts: { maxNudges?: number } = {}): HarnessPlugin {
+export function emptyTurnGuard(opts: { maxNudges?: number; /** Shorter final text counts as empty. Default 5; 1 for chat, where "3" is an answer. */ minChars?: number } = {}): HarnessPlugin {
   const nudges = new WeakMap<SessionHandle, number>();
   return {
     name: 'empty-turn-guard',
     hooks: [
+      {
+        // the allowance is per request: a new user prompt (a follow-up in a chat) resets it
+        event: 'prompt.submit',
+        name: 'empty-turn-guard:reset',
+        handler: ({ session }) => void nudges.delete(session),
+      },
       {
         event: 'stop',
         name: 'empty-turn-guard',
@@ -103,7 +109,7 @@ export function emptyTurnGuard(opts: { maxNudges?: number } = {}): HarnessPlugin
         handler: ({ payload, session }) => {
           const n = nudges.get(session) ?? 0;
           if (n >= (opts.maxNudges ?? 3)) return;
-          if (payload.finalText.trim().length < 5) {
+          if (payload.finalText.trim().length < (opts.minChars ?? 5)) {
             nudges.set(session, n + 1);
             return { decision: 'block', reason: 'Your last response was empty. Continue the task, or if it is complete, give a final summary.' };
           }

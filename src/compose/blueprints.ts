@@ -132,7 +132,6 @@ export const BLUEPRINTS: Blueprint[] = [
     topology: 'single writer + harness verification (+ optional fresh-context judge)',
     evidence: [
       'Single agent wins for coupled, sequential work (arXiv 2512.08296; Cognition "writes stay single-threaded")',
-      'Verification loops + loop detection drove LangChain +13.7pp on Terminal-Bench 2.0 with a fixed model',
       'Explicit impossible exit cut test tampering 54%→9% (ImpossibleBench)',
     ],
     build: (p = {}) => ({

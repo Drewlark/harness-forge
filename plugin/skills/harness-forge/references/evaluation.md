@@ -1,12 +1,6 @@
 # Evaluating a harness
 
-The harness matters about as much as the model:
-- LangChain gained +13.7pp on Terminal-Bench 2.0 with harness changes alone.
-- Factory's Droid scored 58.8% vs Claude Code's 43.2% on the same model.
-- Changing the edit format alone moved one model from 6.7% to 68.3%.
-- Container resources alone moved Terminal-Bench scores by 6pp.
-
-Harness changes also affect intelligence: one Claude Code prompt line ("keep responses ≤100 words") cost 3%. **Measure before you trust a change.**
+Harness choices (tools, edit format, verification, context handling, even the container's resources) change what an agent scores. Don't import someone else's number for how much: published harness-vs-harness figures are mostly vendor posts with one run, no confidence interval, and a harness tuned on the benchmark it reports. **Measure your change on your own tasks before you trust it.**
 
 ## Practical recipe
 1. **Task suite.**

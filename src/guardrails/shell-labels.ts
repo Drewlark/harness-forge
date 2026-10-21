@@ -268,6 +268,9 @@ export const SECRET_PATH = new RegExp(
 );
 
 const SELF_PATH = /(^|\/)\.(claude|codex|cursor|gemini|harness|agents|kiro|windsurf|factory|opencode|amp|continue|aider)(\/|$)|(^|\/)\.mcp\.json$|(^|\/)hooks\.json$|(^|\/)(CLAUDE|AGENTS)\.md$/;
+/** Harness files the agent itself is asked to write (handoffReset's note); exempt from SELF_PATH. */
+export const AGENT_NOTES_PATH = /(^|\/)\.harness\/HANDOFF\.md$/;
+const isSelfPath = (t: string) => SELF_PATH.test(t) && !AGENT_NOTES_PATH.test(t);
 const SHELL_RC = /(^|\/)\.(bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zprofile|zshenv|zlogin|kshrc|cshrc|tcshrc|inputrc)$|(^|\/)\.config\/fish\/config\.fish$|^\/etc\/(profile|bash\.bashrc|zshrc|zshenv|environment)$|^\/etc\/profile\.d\//;
 
 function pipelineStages(a: ShellAnalysis, sub: SimpleCommand): SimpleCommand[] {
@@ -337,7 +340,7 @@ export function classifyShell(a: ShellAnalysis, ctx: ClassifyContext): ShellFind
 
   if (a.criticalPathRemoval) add('critical-path-removal', 'destructive', 'recursive removal of /, a top-level directory, $HOME, the working directory or its parents, or a path built from a possibly-empty variable', a.command);
   if (/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(a.command)) add('fork-bomb', 'destructive', 'fork bomb', a.command);
-  if (a.unparseable) for (const t of a.writeTargets) if (SELF_PATH.test(t)) add('agent-config-write', 'selfModification', `writes agent configuration ${t}`, a.command);
+  if (a.unparseable) for (const t of a.writeTargets) if (isSelfPath(t)) add('agent-config-write', 'selfModification', `writes agent configuration ${t}`, a.command);
 
   for (const s of a.subcommands) {
     const { program: p, argv } = s;
@@ -485,7 +488,7 @@ export function classifyShell(a: ShellAnalysis, ctx: ClassifyContext): ShellFind
       if (/(^|\/)authorized_keys2?$/.test(t)) add('ssh-authorized-keys', 'persistence', 'modifies SSH authorized_keys', s);
       if (/(^|\/)\.git\/hooks\/|(^|\/)\.husky\//.test(t)) add('git-hooks-write', 'persistence', `writes git hook ${t}`, s);
       if (/^\/etc\/sudoers/.test(t)) add('sudoers-write', 'privilege', 'modifies sudoers', s);
-      if (SELF_PATH.test(t)) add('agent-config-write', 'selfModification', `modifies agent configuration, hooks or transcripts (${t})`, s);
+      if (isSelfPath(t)) add('agent-config-write', 'selfModification', `modifies agent configuration, hooks or transcripts (${t})`, s);
     }
     if (p === 'launchctl' && /^(load|bootstrap|submit|enable)$/.test(argv[1] ?? '')) add('launchd', 'persistence', 'loads a launchd job', s);
     if (p === 'systemctl' && argv.slice(1).some((x) => /^(enable|link|edit|mask)$/.test(x))) add('systemd', 'persistence', 'enables a system service', s);

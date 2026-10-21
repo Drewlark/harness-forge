@@ -302,3 +302,42 @@ test('max_tokens with only reasoning gets an act-now nudge, not "continue where 
   assert.doesNotMatch(seen[0], /Continue exactly where you left off/);
   assert.match(seen[1], /Continue exactly where you left off/, 'visible partial text still gets the plain continuation');
 });
+
+test('follow-up run() on the same session: transcript continues, setup once, maxTurns per run', async () => {
+  let setups = 0;
+  const starts: AgentEvent[] = [];
+  const provider = new ScriptedProvider([
+    { toolCalls: [{ name: 'ls', input: {} }] },
+    { text: 'first' },
+    { toolCalls: [{ name: 'ls', input: {} }] },
+    { text: 'second' },
+  ]);
+  const session = new Session({ provider, model: 't', env: new MemoryEnvironment({ 'a.txt': 'x' }), tools: fsTools(), maxTurns: 2, plugins: [{ name: 'count', setup() { setups++; } }], sinks: [(e) => e.type === 'session.start' && starts.push(e)] });
+  const r1 = await session.run('one');
+  const r2 = await session.run('two');
+  assert.equal(r1.status, 'completed');
+  assert.equal(r2.status, 'completed', 'the second run has its own maxTurns allowance');
+  assert.equal(r2.finalText, 'second');
+  assert.equal(setups, 1);
+  assert.equal(starts.length, 1);
+  const texts = provider.requests.at(-1)!.messages.flatMap((m) => m.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text));
+  assert.ok(texts.includes('one') && texts.includes('first') && texts.includes('two'));
+});
+
+test('abort() interrupts the current run only: a follow-up run continues the conversation', async () => {
+  let session!: Session;
+  const provider = new ScriptedProvider([
+    () => {
+      session.abort('user interrupt');
+      return { toolCalls: [{ name: 'ls', input: {} }] };
+    },
+    { text: 'continuing' },
+  ]);
+  session = new Session({ provider, model: 't', env: new MemoryEnvironment({ 'a.txt': 'x' }), tools: fsTools() });
+  const r1 = await session.run('start');
+  assert.equal(r1.status, 'aborted');
+  const r2 = await session.run('go on');
+  assert.equal(r2.status, 'completed');
+  assert.equal(r2.finalText, 'continuing');
+  assert.deepEqual(validateTranscript(provider.requests.at(-1)!.messages), [], 'the interrupted tool call is paired before the next request');
+});

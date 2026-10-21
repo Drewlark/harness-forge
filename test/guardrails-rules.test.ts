@@ -139,7 +139,7 @@ test('rules: modes — plan, dontAsk, autonomous suspension of broad exec allows
   const plan = e.evaluate({ name: 'write', input: { path: 'a.txt' } }, ctx, 'plan');
   assert.equal(plan.decision, 'deny');
   assert.match(plan.reason, /Plan mode/);
-  assert.equal(e.evaluate({ name: 'todo_write', input: {} }, ctx, 'plan').decision, 'ask', 'planning tools pass plan mode');
+  assert.equal(e.evaluate({ name: 'todo_write', input: {} }, ctx, 'plan').decision, 'allow', 'planning tools pass plan mode');
   assert.equal(e.evaluate(bash('python3 x.py'), ctx, 'default').decision, 'allow');
   assert.equal(e.evaluate(bash('python3 x.py'), ctx, 'autonomous').decision, 'ask');
   assert.equal(e.evaluate(bash('git status'), ctx, 'autonomous').decision, 'allow');
@@ -238,4 +238,22 @@ test('rules: allow rules for an open-world read-only tool are a whitelist', () =
   assert.equal(e.evaluate(call(web, { url: 'https://example.com/x' }), ctx).decision, 'allow');
   assert.equal(createPermissionEngine({ home: '/home/u' }).evaluate(call(web, { url: 'https://any.test/x' }), ctx).source, 'read-only', 'no allow rules: intrinsic approval unchanged');
   assert.equal(createPermissionEngine({ home: '/home/u', allow: ['Read(src/**)'] }).evaluate(call(reader, { path: 'lib/a.ts' }), ctx).decision, 'allow', 'local read-only tools keep their approval');
+});
+
+test('allow rules written with quotes match the command they quote', () => {
+  const e = createPermissionEngine({ allow: ['Bash(node -e "process.exit(0)")', `Bash(git commit -m 'wip' *)`] });
+  const ctx = { cwd: '/w', home: '/h' };
+  assert.equal(e.evaluate({ name: 'bash', input: { command: 'node -e "process.exit(0)"' } }, ctx).decision, 'allow');
+  assert.equal(e.evaluate({ name: 'bash', input: { command: `git commit -m 'wip' --no-verify` } }, ctx).decision, 'allow');
+  assert.notEqual(e.evaluate({ name: 'bash', input: { command: 'node -e "process.exit(1)"' } }, ctx).decision, 'allow');
+  assert.notEqual(e.evaluate({ name: 'bash', input: { command: 'node -e "process.exit(0)" && rm -rf build' } }, ctx).decision, 'allow');
+});
+
+test('harness-internal tools (todo_write) are allowed in every mode, unless a rule says otherwise', () => {
+  const ctx = { cwd: '/w', home: '/h' };
+  for (const mode of ['default', 'acceptEdits', 'plan'] as const) {
+    assert.equal(createPermissionEngine().evaluate({ name: 'todo_write', input: { todos: [] } }, ctx, mode).decision, 'allow', mode);
+  }
+  assert.equal(createPermissionEngine({ ask: ['todo_write'] }).evaluate({ name: 'todo_write', input: {} }, ctx, 'default').decision, 'ask');
+  assert.equal(createPermissionEngine({ deny: ['todo_write'] }).evaluate({ name: 'todo_write', input: {} }, ctx, 'default').decision, 'deny');
 });

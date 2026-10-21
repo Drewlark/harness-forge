@@ -5,11 +5,6 @@
 
 **Build the agent harness a task needs, on demand, from small components you can measure and remove.**
 
-The model's harness matters about as much as the model:
-- LangChain gained +13.7 points on Terminal-Bench 2.0 by changing only the harness.
-- On the same model, Factory's harness scored 58.8% against Claude Code's 43.2%.
-- An edit-format change alone moved one model from 6.7% to 68.3%.
-
 Different tasks need different harnesses. A bug fix, an overnight backlog, a research report, an incident investigation and a metric-optimization loop each want a different loop shape, verification, context strategy, safety envelope and topology. harness-forge is a toolkit plus a Claude Code skill for assembling exactly that. Every design decision is grounded in the research under [`research/`](research/).
 
 - **A small, readable loop.** It keeps an append-only transcript per epoch, a frozen prefix, typed statuses, tiered hooks, transcript validation and durable `defer`.
@@ -43,6 +38,8 @@ node src/cli/main.ts report ../myrepo/.harness/runs/<run>.jsonl
 ```
 
 Alias it with `alias hforge="node $PWD/src/cli/main.ts"`.
+
+[`examples/forge-code`](examples/forge-code) is a terminal coding agent built only from these components (a REPL and one-shot mode, permissions, sandbox, edit diagnostics, checkpoints), runnable against Claude or any OpenAI-compatible local server. Its README lists the library bugs that building it exposed.
 
 No API key? These examples use a scripted model:
 - `node examples/01-scripted-session.ts`: core loop and stop gate
